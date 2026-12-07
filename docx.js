@@ -113,6 +113,62 @@
     return zip(files);
   }
 
-  const api = { unzip, zip, fillDiary, crc32 };
+  /* ---------- RFI form (Chase House template) ---------- */
+  function baseRPr(doc, tc) {
+    const rs = Array.from(tc.getElementsByTagNameNS(W, 'r'));
+    const plain = rs.find((r) => { const p = kids(r, 'rPr')[0]; const f = p && kids(p, 'rFonts')[0]; return !f || !/Symbol/.test(f.getAttributeNS(W, 'ascii') || ''); });
+    const p = plain && kids(plain, 'rPr')[0];
+    return p ? p.cloneNode(true) : doc.createElementNS(W, 'w:rPr');
+  }
+  // a row of tick boxes: [['Standard (5 working days)', true], ['Urgent (ASAP)', false]]
+  function setOpts(doc, tc, opts) {
+    const base = baseRPr(doc, tc);
+    const ps = kids(tc, 'p'); const p = ps[0]; ps.slice(1).forEach((x) => tc.removeChild(x));
+    const pPr = kids(p, 'pPr')[0]; Array.from(p.childNodes).forEach((n) => { if (n !== pPr) p.removeChild(n); });
+    const run = (text, sym) => {
+      const r = doc.createElementNS(W, 'w:r'); const rp = base.cloneNode(true);
+      if (sym) { kids(rp, 'rFonts').forEach((x) => rp.removeChild(x)); const f = doc.createElementNS(W, 'w:rFonts'); ['ascii', 'hAnsi', 'eastAsia', 'cs'].forEach((a) => f.setAttributeNS(W, `w:${a}`, 'Segoe UI Symbol')); rp.insertBefore(f, rp.firstChild); }
+      r.appendChild(rp); const t = doc.createElementNS(W, 'w:t'); t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); t.textContent = text; r.appendChild(t); p.appendChild(r);
+    };
+    opts.forEach(([label, on], i) => { run(on ? '☒' : '☐', true); run(` ${label}${i < opts.length - 1 ? '   ' : ''}`, false); });
+  }
+  async function fillRfi(templateBytes, d) {
+    const files = await unzip(templateBytes);
+    const f = files.find((x) => x.name === 'word/document.xml');
+    const doc = new DOMParser().parseFromString(dec.decode(f.data), 'application/xml');
+    const tables = kids(doc.getElementsByTagNameNS(W, 'body')[0], 'tbl');
+    if (tables.length < 7) throw new Error('This is not the RFI template.');
+    const cell = (t, r, c) => { const row = kids(tables[t], 'tr')[r]; return row ? kids(row, 'tc')[c] : null; };
+    const put = (t, r, c, v) => { const x = cell(t, r, c); if (x) setCellKeep(doc, x, v); };
+    put(1, 0, 1, d.rfi_id); put(1, 1, 1, d.raised_uk); put(1, 2, 1, `Marshway Contracts Ltd     Name: ${d.raised_by}`);
+    put(1, 3, 1, d.sent_to); put(1, 4, 1, d.copied_to);
+    setOpts(doc, cell(1, 5, 1), [['Standard (5 working days)', d.priority !== 'Urgent'], ['Urgent (ASAP)', d.priority === 'Urgent']]);
+    put(1, 6, 1, d.due_uk);
+    setOpts(doc, cell(1, 7, 1), ['Design', 'Specification', 'Site', 'Programme', 'Cost'].map((c) => [c, d.category === c]));
+    put(1, 8, 1, d.subject); put(1, 9, 1, d.reference);
+    put(2, 1, 0, d.question); put(3, 1, 0, d.reason); put(4, 1, 0, d.proposed); put(5, 1, 0, d.attachments);
+    setOpts(doc, cell(6, 0, 1), [['None', d.cost_effect === 'None'], ['Possible', d.cost_effect === 'Possible'], [`Yes: £${d.cost_effect === 'Yes' && d.cost ? d.cost : ''}`, d.cost_effect === 'Yes']]);
+    setOpts(doc, cell(6, 1, 1), [['None', d.programme_effect === 'None'], ['Possible', d.programme_effect === 'Possible'], [`Yes: ${d.programme_effect === 'Yes' && d.days ? d.days : '     '} working days`, d.programme_effect === 'Yes']]);
+    put(6, 2, 1, d.signed); put(6, 3, 1, d.raised_uk);
+    let xml = new XMLSerializer().serializeToString(doc);
+    if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
+    f.data = enc.encode(xml);
+    return zip(files);
+  }
+  // like setCell but keeps the cell's own text size (the RFI form is already sized for typing)
+  function setCellKeep(doc, tc, text) {
+    const ps = kids(tc, 'p'); const p = ps[0]; ps.slice(1).forEach((x) => tc.removeChild(x));
+    const pPr = kids(p, 'pPr')[0]; const firstRun = kids(p, 'r')[0];
+    const rPr = (firstRun && kids(firstRun, 'rPr')[0]) || (pPr && kids(pPr, 'rPr')[0]);
+    Array.from(p.childNodes).forEach((n) => { if (n !== pPr) p.removeChild(n); });
+    const lines = String(text === undefined || text === null ? '' : text).split(/\r?\n/);
+    if (lines.length === 1 && lines[0] === '') return;
+    const r = doc.createElementNS(W, 'w:r');
+    if (rPr) { const c = rPr.cloneNode(true); ['b', 'bCs', 'i', 'iCs', 'color'].forEach((k) => kids(c, k).forEach((x) => c.removeChild(x))); r.appendChild(c); } // entries are plain text, not the form's placeholder styling
+    lines.forEach((line, i) => { if (i) r.appendChild(doc.createElementNS(W, 'w:br')); const t = doc.createElementNS(W, 'w:t'); t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); t.textContent = line; r.appendChild(t); });
+    p.appendChild(r);
+  }
+
+  const api = { unzip, zip, fillDiary, fillRfi, crc32 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DOCX = api;
 })(typeof window !== 'undefined' ? window : globalThis);

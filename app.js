@@ -193,6 +193,8 @@
     return `<p class="eyebrow">${esc(r.rfi_id)} ${chip(r.status, statusKind(r.status))}</p><h2>${esc(r.subject)}</h2>
       <dl>${f('question', 'Question')}${f('reason_and_effect', 'Reason and effect')}${f('proposed_solution', 'Proposed solution')}${f('reference', 'Reference')}${f('raised_date', 'Raised')}${f('due_date', 'Due')}${f('raised_by', 'Raised by')}${f('sent_to', 'Sent to')}${f('cost_effect', 'Cost effect')}${f('programme_effect', 'Programme effect')}</dl>
       <h3>Files</h3>${fileLinks(r.rfi_id)}
+      <button class="big in" data-act="rshare" data-id="${esc(r.rfi_id)}">Share the Word copy</button>
+      ${r.status === 'Draft' ? `<button class="ghost wide" data-act="rstartid" data-id="${esc(r.rfi_id)}">${ic('hand')}Go through the form again</button><button class="ghost wide" data-act="rsent" data-id="${esc(r.rfi_id)}">Mark as sent</button>` : ''}
       <h3>Update</h3>
       ${r.status === 'Draft' ? `<p class="small muted">Drafts get written up in the Chase House RFI template before they go. Change the wording here, then set it to Open once it's sent.</p><label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
       <label>Status <select name="status">${opts(listOf('RFI status', ['Draft', 'Open', 'With Architect', 'With Employer', 'Further info to follow', 'Responded', 'Closed', 'Withdrawn']), r.status)}</select></label>
@@ -235,6 +237,161 @@
     drec.onend = () => { drec = null; if (btn) { btn.innerHTML = ic('mic'); btn.classList.remove('rec'); } };
     drec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
     drec.start(); if (btn) { btn.innerHTML = ic('stop'); btn.classList.add('rec'); }
+  }
+
+  /* ---------- RFI: guided through the Chase House RFI form, then filled into it ---------- */
+  const RFI_TPL_ID = '18lljYTUucXCJ4PULgGgn5UQgyQx5OBPW';
+  const RFI_FOLDER_ID = '1bjg97EMxrc8yFoXdpaZRCpwgnmrUwuP9';
+  const CATS = ['Design', 'Specification', 'Site', 'Programme', 'Cost'];
+  const EFFECT = ['None', 'Possible', 'Yes'];
+  const RSTEPS = [
+    { k: 'subject', t: 'Subject and category', q: 'What is the RFI about?', hint: ['A short title, e.g. Kitchen steel bearing detail', 'Then pick the category'] },
+    { k: 'question', t: 'Information requested', q: 'What do you need answering?', hint: ['One question per RFI', 'Say exactly where: room, wall, gridline', 'Say what you need: a size, a detail, a product, a decision'] },
+    { k: 'reason', t: 'Reason and effect on the works', q: 'Why do you need it, and what happens if you don\'t get it?', hint: ['Which trade is waiting on it', 'What can\'t go ahead', 'When it starts holding the job up'] },
+    { k: 'proposed', t: 'Proposed solution', q: 'Have you got a suggested answer?', hint: ['What you would do if they agree', 'Gives them something to just say yes to'] },
+    { k: 'refs', t: 'References and attachments', q: 'Which drawings, specs or photos go with it?', hint: ['Drawing number and revision', 'Spec clause or product', 'Photos you will send with it'] },
+    { k: 'priority', t: 'Priority and who it goes to', q: 'How urgent is it?' },
+    { k: 'effects', t: 'Cost and programme effect', q: 'Could it cost money or time?' },
+    { k: 'review', t: 'Check and save' },
+  ];
+  const rkey = 'sm.rfi.draft';
+  let R = null; let rstep = 0;
+  const saveR = () => { try { localStorage.setItem(rkey, JSON.stringify(R)); } catch (e) { /* full */ } };
+  const ruk = (iso) => (iso ? L.uk(iso) : '');
+
+  function newR() {
+    const t = today();
+    return { rfi_id: S.nextNumber('RFIs', 'CH'), raised: t, subject: '', category: '', question: '', reason: '', proposed: '', reference: '', attachments: '',
+      priority: 'Standard', due: L.addWorkdays(t, 5), dueTouched: false, sent_to: 'Ashington Hill, Contract Administrator', copied_to: 'CA, Client, MW',
+      cost_effect: '', cost: '', programme_effect: '', days: '', existing: false };
+  }
+  function rowToR(r) {
+    return { rfi_id: r.rfi_id, raised: L.d10(r.raised_date) || today(), subject: r.subject || '', category: r.category || '', question: r.question || '', reason: r.reason_and_effect || '',
+      proposed: r.proposed_solution || '', reference: r.reference || '', attachments: r.attachments || '', priority: r.priority || 'Standard', due: L.d10(r.due_date), dueTouched: true,
+      sent_to: r.sent_to || 'Ashington Hill, Contract Administrator', copied_to: r.copied_to || 'CA, Client, MW', cost_effect: r.cost_effect || '', cost: r.est_cost_gbp || '',
+      programme_effect: r.programme_effect || '', days: r.est_delay_days || '', existing: true };
+  }
+  function rDone(k) {
+    switch (k) {
+      case 'subject': return has(R.subject) && has(R.category);
+      case 'question': return has(R.question);
+      case 'reason': return has(R.reason);
+      case 'proposed': return has(R.proposed);
+      case 'refs': return has(R.reference) && has(R.attachments);
+      case 'priority': return has(R.priority) && has(R.due) && has(R.sent_to);
+      case 'effects': return has(R.cost_effect) && has(R.programme_effect);
+      default: return true;
+    }
+  }
+  const rfield = (f, label, type, ph) => `<label>${label}<input ${type ? `type="${type}"` : ''} data-rf="${f}" value="${esc(R[f])}" placeholder="${esc(ph || '')}"></label>`;
+  const rtalk = (f, ph, rows) => `<div class="voice"><textarea data-rf="${f}" id="rv_${f}" rows="${rows || 6}" placeholder="${esc(ph || 'Tap the microphone and talk')}">${esc(R[f])}</textarea>
+    ${(window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button class="micbtn" data-act="rlisten" data-f="${f}" aria-label="Talk">${ic('mic')}</button>` : ''}</div>`;
+  const rchips = (f, list) => `<div class="chips">${list.map((v) => `<button class="chipbtn${R[f] === v ? ' on' : ''}" data-act="rset" data-f="${f}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
+  const rnone = (f, txt) => `<button class="ghost wide" data-act="rnone" data-f="${f}" data-v="None">${esc(txt)}</button>`;
+  function rBody(k) {
+    switch (k) {
+      case 'subject': return `${rtalk('subject', 'e.g. Kitchen steel bearing detail', 2)}<label>Category</label>${rchips('category', CATS)}`;
+      case 'question': return rtalk('question', 'Say the question as you would ask it', 7);
+      case 'reason': return rtalk('reason', 'e.g. Bricklayers reach the bearing on Wednesday; the steel can\'t go in without the detail', 5);
+      case 'proposed': return `${rtalk('proposed', 'e.g. 440 x 215 x 102 concrete padstone, 150 mm bearing each end', 4)}${rnone('proposed', 'No proposed solution')}`;
+      case 'refs': return `<label>Drawing or spec reference</label>${rtalk('reference', 'e.g. Drawing 2341-SE-03 Rev B', 2)}${rnone('reference', 'No reference')}
+        <label>Attachments</label>${rtalk('attachments', 'e.g. 2 photos of the bearing position', 2)}${rnone('attachments', 'No attachments')}`;
+      case 'priority': return `${rchips('priority', ['Standard', 'Urgent'])}
+        <p class="small muted">Standard gives them 5 working days, urgent 2. The date moves with it unless you change it.</p>
+        ${rfield('due', 'Response required by', 'date')}${rfield('sent_to', 'Addressed to')}${rfield('copied_to', 'Copied to')}`;
+      case 'effects': return `<label>Possible cost effect</label>${rchips('cost_effect', EFFECT)}${R.cost_effect === 'Yes' ? rfield('cost', 'Roughly how much (£)', 'number', 'e.g. 450') : ''}
+        <label>Possible programme effect</label>${rchips('programme_effect', EFFECT)}${R.programme_effect === 'Yes' ? rfield('days', 'How many working days', 'number', 'e.g. 2') : ''}`;
+      default: return rReview();
+    }
+  }
+  function rSum(k) {
+    switch (k) {
+      case 'subject': return [R.subject, R.category].filter(has).join(' · ');
+      case 'refs': return [R.reference && `Ref: ${R.reference}`, R.attachments && `Attachments: ${R.attachments}`].filter(Boolean).join(' · ');
+      case 'priority': return `${R.priority}, answer by ${ruk(R.due)} · to ${R.sent_to}`;
+      case 'effects': return `Cost: ${R.cost_effect || '?'}${R.cost_effect === 'Yes' && R.cost ? ` (£${R.cost})` : ''} · Programme: ${R.programme_effect || '?'}${R.programme_effect === 'Yes' && R.days ? ` (${R.days} days)` : ''}`;
+      default: return R[k] || '';
+    }
+  }
+  function rReview() {
+    const missing = RSTEPS.slice(0, -1).filter((s) => !rDone(s.k));
+    return `${missing.length ? `<p class="warnline">${missing.length} section${missing.length > 1 ? 's' : ''} not filled in yet. Tap to finish ${missing.length > 1 ? 'them' : 'it'}.</p>` : '<p class="okline">Every part of the form is filled in.</p>'}
+      <div class="rows">${RSTEPS.slice(0, -1).map((s, i) => `<button class="row" data-act="rgo" data-i="${i}"><span class="ico ${rDone(s.k) ? 'green' : 'red'}">${ic(rDone(s.k) ? 'tick' : 'ncr')}</span>
+        <span><b>${esc(s.t)}</b><small class="clip">${esc(rSum(s.k) || 'Not filled in')}</small></span>${ic('chev', 'dim')}</button>`).join('')}</div>
+      <button class="big in" data-act="rsave">Save RFI and create the Word copy</button>
+      <p class="small muted center">It saves as a draft. Mark it sent once it's gone to Ashington Hill.</p>`;
+  }
+  function rWizard() {
+    const s = RSTEPS[rstep]; const last = rstep === RSTEPS.length - 1;
+    return `<div class="wiz"><div class="dots">${RSTEPS.map((x, i) => `<button class="d${i === rstep ? ' on' : ''}${i !== rstep && rDone(x.k) && x.k !== 'review' ? ' done' : ''}" data-act="rgo" data-i="${i}" aria-label="${esc(x.t)}"></button>`).join('')}</div>
+      <p class="eyebrow">${esc(R.rfi_id)} · ${rstep + 1} of ${RSTEPS.length}</p>
+      <h2>${esc(s.t)}</h2>${s.q ? `<p class="ask">${esc(s.q)}</p>` : ''}
+      ${s.hint ? `<ul class="hints">${s.hint.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
+      ${rBody(s.k)}
+      ${last ? '' : `<div class="wiznav"><button class="ghost" data-act="rprev"${rstep ? '' : ' disabled'}>Back</button><button class="big in" data-act="rnext">Next</button></div>`}</div>`;
+  }
+  function startRfi(id) {
+    if (id) { const row = T('RFIs').find((x) => x.rfi_id === id); R = rowToR(row); rstep = 0; }
+    else {
+      let saved = null; try { saved = JSON.parse(localStorage.getItem(rkey) || 'null'); } catch (e) { saved = null; }
+      if (saved && !saved.existing && confirm(`Carry on with ${saved.rfi_id}${saved.subject ? ` (${saved.subject})` : ''}?`)) { R = saved; rstep = saved._step || 0; }
+      else { R = newR(); rstep = 0; }
+    }
+    saveR(); openSheet(rWizard());
+  }
+  const rGo = (i) => { rstep = Math.max(0, Math.min(RSTEPS.length - 1, i)); R._step = rstep; saveR(); openSheet(rWizard()); };
+  function rDocData(r) {
+    return { rfi_id: r.rfi_id, raised_uk: ruk(r.raised), raised_by: 'Jack Pinder', sent_to: r.sent_to, copied_to: r.copied_to, priority: r.priority, due_uk: ruk(r.due), category: r.category,
+      subject: r.subject, reference: r.reference === 'None' ? '' : r.reference, question: r.question, reason: r.reason, proposed: r.proposed === 'None' ? '' : r.proposed,
+      attachments: r.attachments === 'None' ? '' : r.attachments, cost_effect: r.cost_effect, cost: r.cost, programme_effect: r.programme_effect, days: r.days, signed: 'J.Pinder' };
+  }
+  const rTplCached = () => { try { return localStorage.getItem('sm.tpl.rfi'); } catch (e) { return null; } };
+  async function ensureRfiTemplate() {
+    if (rTplCached() || !navigator.onLine || !S.cfg()) return !!rTplCached();
+    try { const f = await S.call({ action: 'getFile', id: RFI_TPL_ID }); localStorage.setItem('sm.tpl.rfi', f.base64); return true; } catch (e) { return false; }
+  }
+  const rDocName = (r) => `${r.rfi_id} ${String(r.subject || '').replace(/[^A-Za-z0-9 .\-_]/g, '').trim().slice(0, 60)}.docx`.replace(/ \.docx$/, '.docx');
+  async function rMakeDoc(r) { const t = rTplCached(); if (!t) return null; return DOCX.fillRfi(b64ToBytes(t), rDocData(r)); }
+  async function rQueueDoc(r) {
+    const blob = await rMakeDoc(r); if (!blob) return false;
+    S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: rDocName(r), mime: blob.type, base64: await blobToB64(blob), record_id: r.rfi_id, file_type: 'RFI sent', job_code: 'CH' }, `Word copy of ${r.rfi_id}`);
+    return true;
+  }
+  async function saveRfi() {
+    const missing = RSTEPS.slice(0, -1).filter((s) => !rDone(s.k));
+    if (missing.length && !confirm(`${missing.map((s) => s.t).join(', ')} not filled in. Save anyway?`)) return;
+    const r = R;
+    const row = { job_code: 'CH', subject: r.subject, question: r.question, reason_and_effect: r.reason, proposed_solution: r.proposed === 'None' ? '' : r.proposed,
+      reference: r.reference === 'None' ? '' : r.reference, attachments: r.attachments === 'None' ? '' : r.attachments, category: r.category, priority: r.priority,
+      raised_date: r.raised, due_date: r.due, raised_by: 'Jack Pinder', sent_to: r.sent_to, copied_to: r.copied_to, cost_effect: r.cost_effect, est_cost_gbp: r.cost_effect === 'Yes' ? r.cost : '',
+      programme_effect: r.programme_effect, est_delay_days: r.programme_effect === 'Yes' ? r.days : '', source: 'App, guided' };
+    S.queueCall({ action: 'addColumns', table: 'RFIs', columns: ['attachments', 'copied_to'] }, 'RFI form fields');
+    if (r.existing) S.update('RFIs', r.rfi_id, row, 'RFI changed in the app');
+    else S.append('RFIs', { ...row, rfi_id: r.rfi_id, status: 'Draft', notes: '' }, 'RFI written in the app');
+    await ensureRfiTemplate();
+    const ok = await rQueueDoc(r);
+    localStorage.removeItem(rkey); R = null; closeSheet();
+    state.tab = 'rfis'; state.rfiSeg = 'draft';
+    toast(ok ? `${r.rfi_id} saved. The Word copy goes to Drive when you have signal.` : `${r.rfi_id} saved. The Word copy will be made next time you have signal.`);
+    save();
+  }
+  async function rShareDoc(id) {
+    const row = T('RFIs').find((x) => x.rfi_id === id); if (!row) return;
+    if (!(await ensureRfiTemplate())) { toast('Need signal once to fetch the RFI form.'); return; }
+    const r = rowToR(row); const blob = await rMakeDoc(r); const file = new File([blob], rDocName(r), { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* cancelled */ } return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  let rrec = null;
+  function rListen(f) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; const box = $(`#rv_${f}`); const btn = document.querySelector(`[data-act=rlisten][data-f="${f}"]`);
+    if (rrec) { rrec.stop(); return; }
+    rrec = new SR(); rrec.lang = 'en-GB'; rrec.continuous = true; rrec.interimResults = true;
+    const start = box.value ? `${box.value.trim()} ` : '';
+    rrec.onresult = (e) => { let t = ''; for (let i = 0; i < e.results.length; i += 1) t += e.results[i][0].transcript; box.value = start + t; R[f] = box.value; saveR(); };
+    rrec.onend = () => { rrec = null; if (btn) { btn.innerHTML = ic('mic'); btn.classList.remove('rec'); } };
+    rrec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
+    rrec.start(); if (btn) { btn.innerHTML = ic('stop'); btn.classList.add('rec'); }
   }
 
   /* ---------- NCRs ---------- */
@@ -458,6 +615,7 @@
   }
   async function catchUpDocs() { // diaries saved before the template reached this phone
     const need = T('Diary').filter((r) => r.status === 'Needs Word copy' && !r._pending);
+    ensureRfiTemplate();
     const haveTpl = await ensureTemplate(); // fetched once while there's signal, so diaries can be made offline later
     if (!need.length || !haveTpl) return;
     for (const r of need) { const d = rowToDraft(r); d.labour = d.labour.filter((p) => p.on); d.plant = d.plant.filter((p) => p.on); if (await queueDoc(d)) S.update('Diary', r.diary_id, { status: 'Saved' }, 'Word copy made'); }
@@ -527,7 +685,7 @@
     const pick = $('#logPick'); if (pick) pick.onchange = () => { state.logDay = pick.value || today(); render(); };
   }
   function openSheet(html) { $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; }
-  function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); if (drec) drec.stop(); }
+  function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
   const form = () => { const o = {}; document.querySelectorAll('#sheet [name]').forEach((el) => { o[el.name] = el.value.trim(); }); return o; };
   const changed = (row, f) => { const c = {}; Object.keys(f).forEach((k) => { const cur = L.isIso(String(row[k])) ? L.d10(row[k]) : String(row[k] === undefined || row[k] === null ? '' : row[k]); if (cur !== f[k]) c[k] = f[k]; }); return c; };
 
@@ -567,7 +725,21 @@
     },
     rfiseg: (d) => { state.rfiSeg = d.seg; render(); },
     rfi: (d) => openSheet(rfiSheet(d.id)),
-    newrfi: () => openSheet(newRfiSheet()),
+    newrfi: () => startRfi(),
+    rstartid: (d) => startRfi(d.id),
+    rnext: () => rGo(rstep + 1),
+    rprev: () => rGo(rstep - 1),
+    rgo: (d) => rGo(Number(d.i)),
+    rset: (d) => {
+      R[d.f] = R[d.f] === d.v && d.f !== 'priority' ? '' : d.v;
+      if (d.f === 'priority' && !R.dueTouched) R.due = L.addWorkdays(R.raised, d.v === 'Urgent' ? 2 : 5);
+      saveR(); openSheet(rWizard());
+    },
+    rnone: (d) => { R[d.f] = d.v; saveR(); if (rDone(RSTEPS[rstep].k)) rGo(rstep + 1); else openSheet(rWizard()); },
+    rlisten: (d) => rListen(d.f),
+    rsave: () => saveRfi(),
+    rshare: (d) => rShareDoc(d.id),
+    rsent: (d) => { S.update('RFIs', d.id, { status: 'Open' }, 'Sent to Ashington Hill'); closeSheet(); toast(`${d.id} marked as sent`); save(); },
     listen,
     saverfinew: () => {
       const f = form(); if (!f.question) { toast('Say or type the question first.'); return; }
@@ -627,7 +799,11 @@
     const fn = A[el.dataset.act]; if (fn) { e.preventDefault(); fn(el.dataset); }
   });
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
-  $('#sheet').addEventListener('input', (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && D) { D[f] = e.target.value; saveDraft(); } });
+  $('#sheet').addEventListener('input', (e) => {
+    const ds = e.target.dataset || {};
+    if (ds.f && D) { D[ds.f] = e.target.value; saveDraft(); }
+    if (ds.rf && R) { R[ds.rf] = e.target.value; if (ds.rf === 'due') R.dueTouched = true; saveR(); }
+  });
   window.addEventListener('online', () => sync(true));
   window.addEventListener('offline', renderBar);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(true); });
