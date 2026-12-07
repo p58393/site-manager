@@ -328,14 +328,34 @@
       <h2>${esc(s.t)}</h2>${s.q ? `<p class="ask">${esc(s.q)}</p>` : ''}
       ${s.hint ? `<ul class="hints">${s.hint.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
       ${rBody(s.k)}
+      ${(rstep === 0 || last) && !R.existing ? `<button class="ghost wide" data-act="rtalkall">${has(R.dump) ? 'Change what you said and fill it again' : 'Say it all in one go instead'}</button>` : ''}
       ${last ? '' : `<div class="wiznav"><button class="ghost" data-act="rprev"${rstep ? '' : ' disabled'}>Back</button><button class="big in" data-act="rnext">Next</button></div>`}</div>`;
+  }
+  // One go: say the whole RFI, it fills every section, then straight to the check screen.
+  function rTalkAll() {
+    return `<div class="wiz"><p class="eyebrow">${esc(R.rfi_id)} · say it all in one go</p>
+      <h2>Tell me about the RFI</h2><p class="ask">Talk it through as you would on the phone. I'll split it into the form.</p>
+      <ul class="hints"><li>What it's about, then <b>"the question is…"</b></li><li><b>"because…"</b> what it's holding up</li><li><b>"I'd suggest…"</b> if you've got an answer</li>
+        <li>Any drawing number, and <b>"I'll send…"</b> photos</li><li>Say <b>"urgent"</b>, and roughly what it could cost or how many days it could lose</li></ul>
+      ${rtalk('dump', 'e.g. Kitchen steel bearing. The question is can the engineer confirm the padstone size on the party wall, because the brickies reach that level Wednesday. I\'d suggest a 440 by 215 concrete padstone. See drawing 2341-SE-03 rev B. It\'s urgent and could lose us two days.', 9)}
+      <button class="big in" data-act="rparse">Fill in the form</button>
+      <button class="ghost wide" data-act="rbystep">Type it in section by section instead</button></div>`;
+  }
+  function rParse() {
+    if (rrec) { try { rrec.stop(); } catch (e) { /* already stopped */ } }
+    const box = $('#rv_dump'); if (box) R.dump = box.value;
+    if (!has(R.dump)) { toast('Say or type the RFI first.'); return; }
+    const p = L.parseRfi(R.dump);
+    ['subject', 'question', 'reason', 'proposed', 'reference', 'attachments', 'category', 'priority', 'cost_effect', 'cost', 'programme_effect', 'days'].forEach((k) => { if (has(p[k])) R[k] = p[k]; });
+    if (!R.dueTouched) R.due = L.addWorkdays(R.raised, R.priority === 'Urgent' ? 2 : 5);
+    rGo(RSTEPS.length - 1);
   }
   function startRfi(id) {
     if (id) { const row = T('RFIs').find((x) => x.rfi_id === id); R = rowToR(row); rstep = 0; }
     else {
       let saved = null; try { saved = JSON.parse(localStorage.getItem(rkey) || 'null'); } catch (e) { saved = null; }
       if (saved && !saved.existing && confirm(`Carry on with ${saved.rfi_id}${saved.subject ? ` (${saved.subject})` : ''}?`)) { R = saved; rstep = saved._step || 0; }
-      else { R = newR(); rstep = 0; }
+      else { R = newR(); rstep = 0; saveR(); openSheet(rTalkAll()); return; }
     }
     saveR(); openSheet(rWizard());
   }
@@ -737,6 +757,9 @@
     },
     rnone: (d) => { R[d.f] = d.v; saveR(); if (rDone(RSTEPS[rstep].k)) rGo(rstep + 1); else openSheet(rWizard()); },
     rlisten: (d) => rListen(d.f),
+    rtalkall: () => { saveR(); openSheet(rTalkAll()); },
+    rparse: () => rParse(),
+    rbystep: () => { const b = $('#rv_dump'); if (b) R.dump = b.value; rGo(0); },
     rsave: () => saveRfi(),
     rshare: (d) => rShareDoc(d.id),
     rsent: (d) => { S.update('RFIs', d.id, { status: 'Open' }, 'Sent to Ashington Hill'); closeSheet(); toast(`${d.id} marked as sent`); save(); },

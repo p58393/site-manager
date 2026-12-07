@@ -123,6 +123,127 @@
     return out;
   }
 
-  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso };
+  /* ---------- One spoken RFI -> the form's sections ----------
+     Splits the talk at signpost phrases ("the question is", "because", "I'd suggest",
+     "drawing ..."), carries unmarked sentences on into the section before, and picks up
+     priority, category, cost and programme from what was said. */
+  const NUMW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, a: 1, an: 1, half: 0.5 };
+  const toNum = (s) => { const t = String(s).toLowerCase().replace(/,/g, ''); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : (NUMW[t] !== undefined ? NUMW[t] : null); };
+  const NUMRX = '(\\d[\\d,]*(?:\\.\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|a|an|half)';
+  // [field, pattern, keep the words in the text?]
+  const CUES = [
+    ['subject', "(?:the )?(?:subject|title)(?: of (?:it|this|the rfi))?(?: is|'s)?|(?:this|it|the rfi)(?: is|'s) (?:about|regarding|for)|rfi (?:about|regarding|for)|regarding", false],
+    ['question', "(?:the |my |our )?question(?: is|'s)?|information (?:requested|required|needed)(?: is)?|what (?:we|i) need (?:to know|answering|from them)(?: is)?|(?:we|i) need to know", false],
+    ['question', '(?:can|could|would) (?:you|they|the (?:architect|engineer|designer|ca|client))(?: please)? (?:confirm|advise|clarify|provide|tell us|let us know)|please (?:confirm|advise|clarify|provide)', true],
+    ['reason', "(?:the )?reason(?: (?:for (?:it|this|asking)|we need it|why))?(?: is|'s)?|(?:and )?(?:the )?effect on the works(?: is)?|because|the reason being|we need (?:it|this|an answer) (?:because|so|by)|this is holding|it(?:'s| is) holding", false],
+    ['reason', "we need (?:it|this|an answer|them to (?:come back|answer)) (?:before|by|ahead of)", true],
+    ['proposed', "(?:the |my |our )?(?:proposed|suggested) (?:solution|answer|fix)(?: is|'s| would be)?|my suggestion(?: is| would be)?|what (?:i|we)(?:'d| would) like to do(?: is)?", false],
+    ['proposed', "(?:i|we)(?:'d| would)? (?:propose|suggest|recommend)|if (?:they|you) (?:agree|are happy)(?:,)? (?:we|we'll|we will)|(?:we|i) could (?:instead|just)", true],
+    ['reference', "(?:the )?(?:reference|ref)(?:s| is|'s| are)?|(?:see|refer to|as per)(?= (?:drawing|dwg|detail|spec|section|clause))", false],
+    ['attachments', "(?:i|we)(?:'ll| will)? (?:attach|send)(?: (?:over|through|you))?|attached (?:is|are)|attachments?(?: is| are)?|(?:i've|i have|we've) (?:got|taken) (?:some |a few )?photos?", false],
+    ['skip', '(?:cost|price)(?: effect)?(?: is| would be| could be)?|(?:programme|time) (?:effect|impact)|(?:it|this) (?:could|might|will|would) (?:cost|delay|hold)|no (?:extra |additional )?(?:cost|delay|programme|time)|(?:it |this |that )?(?:could|might|will|would|may) (?:cost|delay|hold|set us back|add|lose|take)|(?:it\'s|it is|this is|make it|mark it) (?:urgent|standard)|urgent(?:ly)?|priority(?: is)?', true],
+  ];
+  const CUE_RX = new RegExp(`(?:^|[\\s,.;:!?])(${CUES.map((c) => `(?:${c[1]})`).join('|')})(?=$|[\\s,.;:!?])`, 'gi');
+  const whichCue = (cue, rest) => CUES.find((c) => { const x = new RegExp(`^(?:${c[1]})(?=$|[\\s,.;:!?])`, 'i').exec(rest); return x && x[0].length === cue.length; });
+  const tidy = (s) => {
+    let t = String(s || '').replace(/\b(?:um+|erm+|er|uh+|so yeah|you know)\b[,]?\s*/gi, '').replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ')
+      .replace(/^[\s,.;:–-]+|[\s,;:–-]+$/g, '').replace(/[\s,]+(?:and|but|so|or|then)[.]?$/i, '').replace(/^(?:and|so|also|then|that|is|was|are)\s+/i, '').trim();
+    if (!t) return '';
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    return /[.?!]$/.test(t) ? t : `${t}.`;
+  };
+  function parseRfi(raw) {
+    const text = ` ${String(raw || '').replace(/\s+/g, ' ').trim()} `;
+    const low = text.toLowerCase();
+    // 1. cut into pieces at each signpost
+    const marks = []; let m; CUE_RX.lastIndex = 0;
+    while ((m = CUE_RX.exec(text))) marks.push({ at: m.index + m[0].indexOf(m[1]), cue: m[1] });
+    const pieces = [];
+    if (!marks.length || marks[0].at > 1) pieces.push({ f: null, s: text.slice(0, marks.length ? marks[0].at : text.length) });
+    marks.forEach((mk, i) => {
+      const c = whichCue(mk.cue, text.slice(mk.at)) || ['question', '', true];
+      const end = i + 1 < marks.length ? marks[i + 1].at : text.length;
+      pieces.push({ f: c[0], s: (c[2] ? mk.cue : '') + text.slice(mk.at + mk.cue.length, end) });
+    });
+    // 2. sentence breaks inside an unmarked lead piece: short first sentence is the subject
+    const out = { subject: [], question: [], reason: [], proposed: [], reference: [], attachments: [] };
+    let cur = null;
+    pieces.forEach((p) => {
+      if (p.f === 'skip') { cur = 'skip'; return; }
+      if (p.f) { cur = p.f; out[cur].push(p.s); return; }
+      // unmarked text: before any signpost
+      const sents = p.s.split(/(?<=[.?!])\s+/).map((x) => x.trim()).filter(Boolean);
+      if (!sents.length) return;
+      if (cur && cur !== 'skip') { out[cur].push(sents.join(' ')); return; }
+      const first = sents[0]; const words = first.split(/\s+/).length;
+      if (sents.length > 1 && words <= 12 && !/\?$/.test(first)) { out.subject.push(first); out.question.push(sents.slice(1).join(' ')); cur = 'question'; }
+      else if (words <= 10 && !/\?$/.test(first) && pieces.length > 1) { out.subject.push(sents.join(' ')); cur = 'subject'; }
+      else { out.question.push(sents.join(' ')); cur = 'question'; }
+    });
+    const r = {}; Object.keys(out).forEach((k) => { r[k] = tidy(out[k].join(' ')); });
+    // a subject only runs to one line: anything after its first sentence is the question
+    if (r.subject) {
+      const ss = r.subject.split(/(?<=[.?!])\s+/);
+      if (ss.length > 1 || ss[0].split(/\s+/).length > 14) {
+        const head = ss.length > 1 ? ss[0] : ss[0].split(/\s+/).slice(0, 8).join(' ');
+        const rest = r.subject.slice(head.length).trim();
+        r.subject = head; if (rest) r.question = tidy(`${rest} ${r.question}`);
+      }
+      r.subject = r.subject.replace(/[.]$/, '');
+    }
+    // 3. no subject said: make one from the question
+    if (!r.subject && r.question) {
+      r.subject = r.question.replace(/^(?:please |can|could|would)\s+(?:you|they|the \w+)?\s*(?:please )?(?:confirm|advise|clarify|provide|tell us|let us know)\s+(?:the |on |what |whether |if |how |which )?/i, '')
+        .replace(/[?.]$/, '').split(/\s+/).slice(0, 8).join(' ').replace(/[,;:]$/, '');
+      r.subject = r.subject.charAt(0).toUpperCase() + r.subject.slice(1);
+    }
+    // 4. a drawing or spec number said anywhere becomes the reference if none was given
+    if (!r.reference) {
+      const d = text.match(/\b((?:drawing|dwg|detail|spec(?:ification)?(?: clause| section)?|section|clause)(?: number| no\.?)? ?[a-z]{0,4}[-/]?\d[\w./-]*(?: (?:rev(?:ision)?|revision) [a-z0-9]+)?)/i);
+      if (d) r.reference = tidy(d[1]).replace(/\.$/, '');
+    } else r.reference = r.reference.replace(/\.$/, '');
+    if (r.attachments) r.attachments = r.attachments.replace(/\.$/, '');
+    // 5. priority, category, cost, programme
+    r.priority = /\b(?:urgent(?:ly)?|asap|as soon as possible|straight away|top priority|priority one)\b/.test(low) && !/\bnot urgent\b/.test(low) ? 'Urgent' : 'Standard';
+    const score = {
+      Design: /\b(?:design|structural|engineer|steel|beam|lintel|padstone|bearing|foundation|detail|calc(?:ulation)?s?|load|connection|drawing)\b/g,
+      Specification: /\b(?:spec(?:ification)?|product|finish|material|colour|color|manufacturer|brand|type of|grade|sample|ral)\b/g,
+      Site: /\b(?:on site|existing|found|uncovered|discovered|ground|drain(?:age)?|services|setting out|level|dimension|clash|doesn't fit|does not fit|different from)\b/g,
+      Programme: /\b(?:programme|sequence|lead time|start date|completion|handover|delay(?:ed)?)\b/g,
+      Cost: /\b(?:cost|price|budget|variation|extra over|rates?|pounds|quote)\b/g,
+    };
+    const said = /\b(?:category|it's a|it is a|this is a)\s+(design|spec(?:ification)?|site|programme|cost)\b/i.exec(text);
+    if (said) r.category = { spec: 'Specification', specification: 'Specification' }[said[1].toLowerCase()] || said[1].charAt(0).toUpperCase() + said[1].slice(1).toLowerCase();
+    else {
+      const body = `${r.subject} ${r.question}`.toLowerCase();
+      let best = ''; let top = 0;
+      Object.keys(score).forEach((k) => { const n = (body.match(score[k]) || []).length; if (n > top) { top = n; best = k; } });
+      r.category = best;
+    }
+    // cost
+    const money = new RegExp(`(?:£\\s?(\\d[\\d,]*(?:\\.\\d+)?)|${NUMRX}\\s?(k|grand|thousand|hundred)?\\s?(?:pounds|quid|grand)\\b|${NUMRX}\\s(thousand|hundred)\\b(?= (?:pounds|quid)?))`, 'i').exec(text);
+    if (/\bno (?:extra )?cost\b|\bwon't cost\b|\bwill not cost\b|\bcost (?:effect )?(?:is )?none\b|\bnothing extra\b/.test(low)) { r.cost_effect = 'None'; r.cost = ''; }
+    else if (money) {
+      let v = money[1] ? toNum(money[1]) : toNum(money[2] || money[4]);
+      const mult = (money[3] || money[5] || (/\bgrand\b/i.test(money[0]) ? 'k' : '') || '').toLowerCase();
+      if (v !== null) { if (mult === 'k' || mult === 'grand' || mult === 'thousand') v *= 1000; else if (mult === 'hundred') v *= 100; }
+      r.cost_effect = 'Yes'; r.cost = v !== null ? String(v) : '';
+    } else if (/\b(?:cost|extra over|variation|more money|extra money|price)\b/.test(low)) { r.cost_effect = 'Possible'; r.cost = ''; }
+    else { r.cost_effect = 'None'; r.cost = ''; }
+    // programme
+    const dm = new RegExp(`${NUMRX}\\s(?:working\\s)?(day|days|week|weeks)\\b(?=[^.]*\\b(?:delay|lost|late|behind|knock|hold|programme))|(?:delay|lose|losing|lost|knock(?:-on)?(?: of)?|set us back|hold us up(?: by)?|behind(?: by)?)\\s(?:of\\s|by\\s|us\\s|about\\s|around\\s)*${NUMRX}\\s(?:working\\s)?(day|days|week|weeks)\\b`, 'i').exec(text);
+    if (/\bno (?:delay|programme effect|effect on (?:the )?programme|time lost)\b|\bwon't delay\b|\bwill not delay\b/.test(low)) { r.programme_effect = 'None'; r.days = ''; }
+    else if (dm) {
+      let n = toNum(dm[1] || dm[3]); const unit = (dm[2] || dm[4] || '').toLowerCase();
+      if (n !== null && unit.startsWith('week')) n *= 5;
+      r.programme_effect = 'Yes'; r.days = n !== null ? String(n) : '';
+    } else if (/\b(?:delay|programme|hold(?:ing)? (?:us |the job |the works )?up|holding|knock-on|critical path|stand(?:ing)? (?:still|down)|waiting on)\b/.test(low)) { r.programme_effect = 'Possible'; r.days = ''; }
+    else { r.programme_effect = 'None'; r.days = ''; }
+    // nothing said for these = none
+    ['proposed', 'reference', 'attachments'].forEach((k) => { if (!r[k]) r[k] = 'None'; });
+    return r;
+  }
+
+  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.L = api;
 })(typeof window !== 'undefined' ? window : globalThis);
