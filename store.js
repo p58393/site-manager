@@ -49,6 +49,10 @@
       const box = this.outbox(); box.push(o); put(K.outbox, box);
       return o.row[key] || o.tempId;
     },
+    // any other Database call (e.g. saving a file to Drive), sent in order with everything else
+    queueCall(body, reason) {
+      const box = this.outbox(); box.push({ qid: this.tempId(), action: 'call', table: body.action, body, reason: reason || '' }); put(K.outbox, box);
+    },
     update(table, id, changes, reason) {
       const box = this.outbox();
       // Still waiting to go? Fold the change into the queued append rather than sending two writes.
@@ -96,6 +100,8 @@
             const r = await this.call({ action: 'append', table: o.table, row: o.row, reason: o.reason });
             if (o.tempId) idMap[o.tempId] = r.id;
             (fresh[o.table] = fresh[o.table] || []).push({ ...o.row, [key || 'id']: r.id });
+          } else if (o.action === 'call') {
+            await this.call(o.body);
           } else {
             const id = idMap[o.id] || o.id;
             await this.call({ action: 'update', table: o.table, id, changes: o.changes, reason: o.reason });

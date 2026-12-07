@@ -23,6 +23,7 @@
     hand: '<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="M13 7l4 4"/>',
     stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
     file: '<path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18"/>',
+    tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     sync: '<path d="M19 12a7 7 0 0 1-12.2 4.7M5 12a7 7 0 0 1 12.2-4.7"/><path d="M17.5 3.5v4h-4M6.5 20.5v-4h4"/>',
   };
   const ic = (n, cls) => `<svg class="ic${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -54,6 +55,7 @@
     } catch (e) {
       if (!quiet) toast(e.message === 'Failed to fetch' ? 'Couldn\'t reach the Database. Will retry.' : `Sync failed: ${e.message}`);
     } finally { state.syncing = false; render(); }
+    if (navigator.onLine && !catchUpDocs.running) { catchUpDocs.running = true; try { await catchUpDocs(); } finally { catchUpDocs.running = false; } }
   }
   const save = () => { render(); sync(true); };
 
@@ -223,6 +225,18 @@
     rec.start(); btn.innerHTML = ic('stop'); btn.classList.add('rec');
   }
 
+  let drec = null;
+  function listenInto(f) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; const box = $(`#dv_${f}`); const btn = document.querySelector(`[data-act=dlisten][data-f="${f}"]`);
+    if (drec) { drec.stop(); return; }
+    drec = new SR(); drec.lang = 'en-GB'; drec.continuous = true; drec.interimResults = true;
+    const start = box.value ? `${box.value.trim()} ` : '';
+    drec.onresult = (e) => { let t = ''; for (let i = 0; i < e.results.length; i += 1) t += e.results[i][0].transcript; box.value = start + t; D[f] = box.value; saveDraft(); };
+    drec.onend = () => { drec = null; if (btn) { btn.innerHTML = ic('mic'); btn.classList.remove('rec'); } };
+    drec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
+    drec.start(); if (btn) { btn.innerHTML = ic('stop'); btn.classList.add('rec'); }
+  }
+
   /* ---------- NCRs ---------- */
   function ncrs_() {
     const all = T('NCRs').sort((a, b) => (a.ncr_id < b.ncr_id ? 1 : -1));
@@ -254,29 +268,232 @@
       <button class="big in" data-act="savencr" data-id="${esc(id || '')}">Save</button>`;
   }
 
-  /* ---------- Diary ---------- */
+  /* ---------- Diary: guided, section by section, then filled into the Marshway template ---------- */
+  const DIARY_TPL_ID = '1DAcn4EKS-wO67ShCVR0wX6F7Yg2FsjU_';
+  const SITE_LATLNG = [50.95, -2.30]; // Chase House, Moorside, Sturminster Newton
+  const GROUND = ['Dry', 'Firm', 'Damp', 'Wet', 'Muddy', 'Frozen', 'Waterlogged'];
+  const PROG = ['On programme', 'Ahead', 'Behind'];
+  const DSTEPS = [
+    { k: 'hours', t: 'Site hours', q: 'When did site open and close? Did you lose any time today?', hint: ['Weather stoppages', 'Waiting on materials or other trades', 'Access or services problems'] },
+    { k: 'conditions', t: 'Weather and ground', q: 'What was the weather and the ground like?' },
+    { k: 'labour', t: 'Labour on site', q: 'Who was on site today?' },
+    { k: 'visitors', t: 'Visitors', q: 'Did anyone visit site?', hint: ['Client, architect, QS', 'Building Control, warranty inspector', 'Utility companies, surveyors'] },
+    { k: 'plant', t: 'Plant on site', q: 'What plant and machinery was on site?' },
+    { k: 'wip', t: 'Work in progress', q: 'What work went on today?', hint: ['Which trades worked where', 'What got finished', 'What starts tomorrow', 'Problems or instructions given'] },
+    { k: 'programme', t: 'Programme', q: 'Are you on programme?', hint: ['Ahead or behind, and by how much', 'Why', 'What you are doing about it'] },
+    { k: 'safety', t: 'Accidents, incidents and safety', q: 'Any accidents, near misses or safety issues?', hint: ['Injuries, near misses, damage', 'Unsafe acts or conditions found', 'Toolbox talks, inspections, permits'] },
+    { k: 'deliveries', t: 'Deliveries', q: 'What was delivered today?', hint: ['Supplier and what came', 'Roughly what time', 'Anything short, damaged or rejected'] },
+    { k: 'other', t: 'Anything else', q: 'Anything else worth recording?', hint: ['Scaffold inspections, skip swaps', 'Instructions from the client or architect', 'Neighbours, complaints, services found'] },
+    { k: 'review', t: 'Check and save' },
+  ];
+  const WMO = { 0: 'Clear', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Thunderstorm with hail' };
+  const parseList = (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  const dkey = (date) => `sm.dd.${date}`;
+  let D = null; let dstep = 0;
+  const saveDraft = () => { try { localStorage.setItem(dkey(D.date), JSON.stringify(D)); } catch (e) { /* full */ } };
+
+  function rosters() {
+    const prev = T('Diary').filter((r) => r.labour_list || r.plant_list).sort((a, b) => (L.d10(a.date) < L.d10(b.date) ? 1 : -1));
+    const lab = []; const pl = []; const seenL = {}; const seenP = {};
+    prev.forEach((r, i) => {
+      parseList(r.labour_list).forEach((p) => { const k = (p.name || '').toLowerCase(); if (k && !seenL[k]) { seenL[k] = 1; lab.push({ name: p.name, company: p.company || '', trade: p.trade || '', on: i === 0 }); } });
+      parseList(r.plant_list).forEach((p) => { const k = (p.item || '').toLowerCase(); if (k && !seenP[k]) { seenP[k] = 1; pl.push({ item: p.item, notes: p.notes || '', on: i === 0 }); } });
+    });
+    return { lab, pl };
+  }
+  function rowToDraft(r) {
+    const lab = parseList(r.labour_list).map((p) => ({ ...p, on: true })); const pl = parseList(r.plant_list).map((p) => ({ ...p, on: true }));
+    const ro = rosters();
+    ro.lab.forEach((p) => { if (!lab.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) lab.push({ ...p, on: false }); });
+    ro.pl.forEach((p) => { if (!pl.some((x) => x.item.toLowerCase() === p.item.toLowerCase())) pl.push({ ...p, on: false }); });
+    return { date: L.d10(r.date), id: r.diary_id, open: L.t5(r.site_open), close: L.t5(r.site_close), time_lost: r.time_lost || '', weather_am: r.weather_am || '', weather_pm: r.weather_pm || '',
+      ground: r.ground || '', other: r.other_details || '', labour: lab, visitors: parseList(r.visitors_list), plant: pl, wip: r.work_in_progress || '', programme_status: '', programme: r.programme || '',
+      safety_ok: false, near_misses: r.near_misses || '', safety: r.safety || '', deliveries: r.deliveries_text || '', done: { labour: 1, visitors: 1, plant: 1 } };
+  }
+  function newDraft(date) {
+    const ev = L.events(T('TimeLog')).filter((e) => e.date === date && e.job_code === 'CH');
+    const ins = ev.filter((e) => e.event === 'Arrived site'); const outs = ev.filter((e) => e.event === 'Left site');
+    const ro = rosters();
+    return { date, id: `CH-${date}`, open: ins[0] ? ins[0].time : '', close: outs.length ? outs[outs.length - 1].time : '', time_lost: '', weather_am: '', weather_pm: '', ground: '', other: '',
+      labour: ro.lab, visitors: [], plant: ro.pl, wip: '', programme_status: '', programme: '', safety_ok: false, near_misses: '', safety: '', deliveries: '', done: {} };
+  }
+  async function fillWeather() {
+    if (!navigator.onLine || (D.weather_am && D.weather_pm)) return;
+    try {
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${SITE_LATLNG[0]}&longitude=${SITE_LATLNG[1]}&hourly=temperature_2m,weather_code&timezone=Europe%2FLondon&start_date=${D.date}&end_date=${D.date}`;
+      const draftDate = D.date;
+      const j = await (await fetch(u)).json();
+      const at = (h) => { const i = j.hourly.time.findIndex((t) => t.endsWith(`T${h}:00`)); return i < 0 ? '' : `${WMO[j.hourly.weather_code[i]] || 'Mixed'}, ${Math.round(j.hourly.temperature_2m[i])}°C`; };
+      if (!D || D.date !== draftDate) return;
+      if (!D.weather_am) D.weather_am = at('09'); if (!D.weather_pm) D.weather_pm = at('15');
+      saveDraft(); if (DSTEPS[dstep].k === 'conditions') openSheet(wizard());
+    } catch (e) { /* no weather, he can type it */ }
+  }
+  const has = (v) => String(v || '').trim() !== '';
+  function stepDone(k) {
+    switch (k) {
+      case 'hours': return has(D.open) && has(D.close) && has(D.time_lost);
+      case 'conditions': return has(D.weather_am) && has(D.weather_pm) && has(D.ground);
+      case 'labour': return D.labour.some((p) => p.on) || !!D.done.labour;
+      case 'visitors': return !!D.done.visitors || D.visitors.length > 0;
+      case 'plant': return !!D.done.plant || D.plant.some((p) => p.on);
+      case 'wip': return has(D.wip);
+      case 'programme': return has(D.programme_status) || has(D.programme);
+      case 'safety': return D.safety_ok || has(D.safety);
+      case 'deliveries': return has(D.deliveries);
+      case 'other': return has(D.other);
+      default: return true;
+    }
+  }
+  const field = (f, label, type, ph) => `<label>${label}<input ${type ? `type="${type}"` : ''} data-f="${f}" value="${esc(D[f])}" placeholder="${esc(ph || '')}"></label>`;
+  const talk = (f, ph, rows) => `<div class="voice"><textarea data-f="${f}" id="dv_${f}" rows="${rows || 6}" placeholder="${esc(ph || 'Tap the microphone and talk')}">${esc(D[f])}</textarea>
+    ${(window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button class="micbtn" data-act="dlisten" data-f="${f}" aria-label="Talk">${ic('mic')}</button>` : ''}</div>`;
+  const chips = (f, list, extra) => `<div class="chips">${list.map((v) => `<button class="chipbtn${D[f] === v ? ' on' : ''}" data-act="dset" data-f="${f}" data-v="${esc(v)}"${extra || ''}>${esc(v)}</button>`).join('')}</div>`;
+  const none = (f, txt) => `<button class="ghost wide" data-act="dnone" data-f="${f}" data-v="${esc(txt)}">${esc(txt)}</button>`;
+  function listStep(list, cols, labels, emptyTxt, tick) {
+    const rows = D[list].map((p, i) => `<div class="pick${tick && !p.on ? ' off' : ''}">
+      ${tick ? `<button class="tick${p.on ? ' on' : ''}" data-act="dtoggle" data-list="${list}" data-i="${i}" aria-label="On site"></button>` : ''}
+      <span>${esc(p[cols[0]])}<small>${esc(cols.slice(1).map((c) => p[c]).filter(Boolean).join(' · '))}</small></span>
+      <button class="iconbtn sm" data-act="drem" data-list="${list}" data-i="${i}" aria-label="Remove">${ic('close')}</button></div>`).join('');
+    return `${rows ? `<div class="picks">${rows}</div>` : ''}
+      <div class="addrow">${cols.map((c, j) => `<input id="na_${c}" placeholder="${labels[j]}">`).join('')}
+      <button class="ghost" data-act="dadd" data-list="${list}" data-cols="${cols.join(',')}">${ic('plus')}Add</button></div>
+      ${emptyTxt ? `<button class="ghost wide" data-act="dmark" data-k="${list}">${emptyTxt}</button>` : ''}`;
+  }
+  function stepBody(k) {
+    switch (k) {
+      case 'hours': return `<div class="two">${field('open', 'Site open', 'time')}${field('close', 'Site closed', 'time')}</div>
+        <p class="small muted">Filled in from your arrivals and departures. Change them if they're wrong.</p>
+        <label>Time lost</label>${talk('time_lost', 'e.g. 2 hours lost to rain in the morning, no work outside', 3)}${none('time_lost', 'No time lost')}`;
+      case 'conditions': return `${field('weather_am', 'Weather and temp, morning', '', 'e.g. Overcast, 6°C')}${field('weather_pm', 'Weather and temp, afternoon', '', 'e.g. Light rain, 8°C')}
+        ${navigator.onLine ? '<p class="small muted">Filled in from the forecast for Chase House. Change it if it was different on site.</p>' : ''}
+        <label>Ground</label>${chips('ground', GROUND)}`;
+      case 'labour': return `<p class="small muted">Tick who was on site. Yesterday's list is here to save you saying it again.</p>${listStep('labour', ['name', 'company', 'trade'], ['Name', 'Company', 'Trade'], '', true)}`;
+      case 'visitors': return listStep('visitors', ['name', 'company', 'notes'], ['Name', 'Company', 'Why'], 'No visitors today', false);
+      case 'plant': return `<p class="small muted">Tick what was on site.</p>${listStep('plant', ['item', 'notes'], ['Plant or machine', 'Notes (on hire, off hire)'], 'No plant on site', true)}`;
+      case 'wip': return talk('wip', 'Talk through the day: who worked where, what finished, what starts tomorrow', 8);
+      case 'programme': return `${chips('programme_status', PROG)}<label>Detail</label>${talk('programme', 'e.g. Two days behind on roofing because the felt was short; extra roofer in Thursday', 4)}`;
+      case 'safety': return `<button class="chipbtn wide${D.safety_ok ? ' on' : ''}" data-act="dsafe">No accidents or incidents today</button>
+        <label>Near misses<input type="number" inputmode="numeric" data-f="near_misses" value="${esc(D.near_misses)}" placeholder="0"></label>
+        <label>Detail</label>${talk('safety', 'Anything that happened, inspections done, toolbox talks', 4)}`;
+      case 'deliveries': return `${talk('deliveries', 'e.g. Travis Perkins, 10am, blocks and sand, all correct', 4)}${none('deliveries', 'No deliveries')}`;
+      case 'other': return `${talk('other', 'Anything else for the record', 4)}${none('other', 'Nothing else')}`;
+      default: return review();
+    }
+  }
+  function sumOf(k) {
+    switch (k) {
+      case 'hours': return `${D.open || '?'} to ${D.close || '?'} · time lost: ${D.time_lost || '?'}`;
+      case 'conditions': return `AM ${D.weather_am || '?'} · PM ${D.weather_pm || '?'} · ground ${D.ground || '?'}`;
+      case 'labour': { const on = D.labour.filter((p) => p.on); return on.length ? `${on.length} on site: ${on.map((p) => p.name).join(', ')}` : 'Nobody listed'; }
+      case 'visitors': return D.visitors.length ? D.visitors.map((v) => v.name).join(', ') : 'None';
+      case 'plant': { const on = D.plant.filter((p) => p.on); return on.length ? on.map((p) => p.item).join(', ') : 'None'; }
+      case 'programme': return [D.programme_status, D.programme].filter(has).join('. ');
+      case 'safety': return [D.safety_ok ? 'No accidents or incidents' : '', Number(D.near_misses) ? `${D.near_misses} near miss` : '', D.safety].filter(has).join('. ');
+      default: return D[k] || '';
+    }
+  }
+  function review() {
+    const missing = DSTEPS.slice(0, -1).filter((s) => !stepDone(s.k));
+    return `${missing.length ? `<p class="warnline">${missing.length} section${missing.length > 1 ? 's' : ''} not covered yet. Tap to fill ${missing.length > 1 ? 'them' : 'it'} in.</p>` : '<p class="okline">Every section covered.</p>'}
+      <div class="rows">${DSTEPS.slice(0, -1).map((s, i) => `<button class="row" data-act="dgo" data-i="${i}"><span class="ico ${stepDone(s.k) ? 'green' : 'red'}">${ic(stepDone(s.k) ? 'tick' : 'ncr')}</span>
+        <span><b>${esc(s.t)}</b><small class="clip">${esc(sumOf(s.k) || 'Not covered')}</small></span>${ic('chev', 'dim')}</button>`).join('')}</div>
+      <button class="big in" data-act="dsave">Save diary and create the Word copy</button>`;
+  }
+  function wizard() {
+    const s = DSTEPS[dstep]; const last = dstep === DSTEPS.length - 1;
+    return `<div class="wiz"><div class="dots">${DSTEPS.map((x, i) => `<button class="d${i === dstep ? ' on' : ''}${i !== dstep && stepDone(x.k) && x.k !== 'review' ? ' done' : ''}" data-act="dgo" data-i="${i}" aria-label="${esc(x.t)}"></button>`).join('')}</div>
+      <p class="eyebrow">Site diary · ${esc(dayName(D.date))} ${esc(L.uk(D.date))} · ${dstep + 1} of ${DSTEPS.length}</p>
+      <h2>${esc(s.t)}</h2>${s.q ? `<p class="ask">${esc(s.q)}</p>` : ''}
+      ${s.hint ? `<ul class="hints">${s.hint.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
+      ${stepBody(s.k)}
+      ${last ? '' : `<div class="wiznav"><button class="ghost" data-act="dprev"${dstep ? '' : ' disabled'}>Back</button><button class="big in" data-act="dnext">${stepDone(s.k) ? 'Next' : 'Next'}</button></div>`}</div>`;
+  }
+  function startDiary(date) {
+    const t = date || today();
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(dkey(t)) || 'null'); } catch (e) { saved = null; }
+    const row = T('Diary').find((r) => L.d10(r.date) === t && r.job_code === 'CH');
+    D = saved || (row ? rowToDraft(row) : newDraft(t));
+    dstep = saved ? (saved._step || 0) : 0;
+    openSheet(wizard()); fillWeather();
+  }
+  const goStep = (i) => { dstep = Math.max(0, Math.min(DSTEPS.length - 1, i)); D._step = dstep; saveDraft(); openSheet(wizard()); };
+
+  function docData(d) {
+    const prog = [d.programme_status, d.programme].filter(has).join('. ');
+    const safety = [d.safety_ok ? 'No accidents or incidents' : '', Number(d.near_misses) ? `${d.near_misses} near miss${Number(d.near_misses) > 1 ? 'es' : ''}` : '', d.safety].filter(has).join('. ');
+    return { project: jobName('CH'), manager: 'Jack Pinder', date_uk: L.uk(d.date), open: d.open, close: d.close, time_lost: d.time_lost, weather_am: d.weather_am, weather_pm: d.weather_pm,
+      ground: d.ground, other: d.other, labour: d.labour.filter((p) => p.on), visitors: d.visitors, plant: d.plant.filter((p) => p.on), wip: d.wip, programme: prog, safety, deliveries: d.deliveries,
+      completed_by: 'Jack Pinder', signed: 'J.Pinder' };
+  }
+  const tplCached = () => { try { return localStorage.getItem('sm.tpl.diary'); } catch (e) { return null; } };
+  async function ensureTemplate() {
+    if (tplCached() || !navigator.onLine || !S.cfg()) return !!tplCached();
+    try { const f = await S.call({ action: 'getFile', id: DIARY_TPL_ID }); localStorage.setItem('sm.tpl.diary', f.base64); return true; } catch (e) { return false; }
+  }
+  const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+  const blobToB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
+  const docName = (date) => `CH Daily Site Diary ${date}.docx`;
+  async function makeDoc(d) { const t = tplCached(); if (!t) return null; return DOCX.fillDiary(b64ToBytes(t), docData(d)); }
+  async function queueDoc(d) {
+    const blob = await makeDoc(d); if (!blob) return false;
+    S.queueCall({ action: 'saveFile', name: docName(d.date), mime: blob.type, base64: await blobToB64(blob), record_id: d.id, file_type: 'Diary sheet', job_code: 'CH' }, `Diary document for ${L.uk(d.date)}`);
+    return true;
+  }
+  async function saveDiary() {
+    const missing = DSTEPS.slice(0, -1).filter((s) => !stepDone(s.k));
+    if (missing.length && !confirm(`${missing.map((s) => s.t).join(', ')} not covered. Save anyway?`)) return;
+    const d = D; const dd = docData(d);
+    const row = { job_code: 'CH', date: d.date, labour: dd.labour.length, near_misses: d.near_misses || '', notes: d.wip, site_open: d.open, site_close: d.close, time_lost: d.time_lost,
+      weather_am: d.weather_am, weather_pm: d.weather_pm, ground: d.ground, other_details: d.other, labour_list: JSON.stringify(dd.labour.map(({ name, company, trade }) => ({ name, company, trade }))),
+      visitors_list: JSON.stringify(d.visitors), plant_list: JSON.stringify(dd.plant.map(({ item, notes }) => ({ item, notes }))), work_in_progress: d.wip, programme: dd.programme, safety: dd.safety,
+      deliveries_text: d.deliveries, status: 'Saved', source: 'App, guided' };
+    if (T('Diary').some((x) => x.diary_id === d.id)) S.update('Diary', d.id, row, 'Diary updated in the app'); else S.append('Diary', { ...row, diary_id: d.id }, 'Diary written in the app');
+    await ensureTemplate();
+    const ok = await queueDoc(d);
+    if (!ok) S.update('Diary', d.id, { status: 'Needs Word copy' }, 'Template not on this phone yet');
+    localStorage.removeItem(dkey(d.date)); D = null; closeSheet();
+    toast(ok ? 'Diary saved. The Word copy goes to Drive when you have signal.' : 'Diary saved. The Word copy will be made next time you have signal.');
+    save();
+  }
+  async function catchUpDocs() { // diaries saved before the template reached this phone
+    const need = T('Diary').filter((r) => r.status === 'Needs Word copy' && !r._pending);
+    const haveTpl = await ensureTemplate(); // fetched once while there's signal, so diaries can be made offline later
+    if (!need.length || !haveTpl) return;
+    for (const r of need) { const d = rowToDraft(r); d.labour = d.labour.filter((p) => p.on); d.plant = d.plant.filter((p) => p.on); if (await queueDoc(d)) S.update('Diary', r.diary_id, { status: 'Saved' }, 'Word copy made'); }
+    sync(true);
+  }
+  async function shareDoc(id) {
+    const r = T('Diary').find((x) => x.diary_id === id); if (!r) return;
+    if (!(await ensureTemplate())) { toast('Need signal once to fetch the diary template.'); return; }
+    const blob = await makeDoc(rowToDraft(r)); const file = new File([blob], docName(L.d10(r.date)), { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* cancelled */ } return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
   function diary_() {
     const rows = T('Diary').sort((a, b) => (L.d10(a.date) < L.d10(b.date) ? 1 : -1));
-    const has = rows.find((d) => L.d10(d.date) === today() && d.job_code === 'CH');
-    return `${has ? '' : `<button class="card cta" data-act="diary" data-id="">${ic('diary')}<span><b>Today's diary isn't done</b><small>Takes a minute</small></span>${ic('chev', 'dim')}</button>`}
+    const t = today(); const has0 = rows.find((d) => L.d10(d.date) === t && d.job_code === 'CH');
+    let draft = null; try { draft = localStorage.getItem(dkey(t)); } catch (e) { draft = null; }
+    return `${has0 ? '' : `<button class="card cta" data-act="dstart" data-date="${t}">${ic('mic')}<span><b>${draft ? 'Carry on with today\'s diary' : 'Start today\'s diary'}</b><small>It asks you each section in turn. Just talk.</small></span>${ic('chev', 'dim')}</button>`}
       <section class="card list">${rows.map((d) => `<button class="item" data-act="diary" data-id="${esc(d.diary_id)}">
         <span class="main"><b>${esc(dayName(L.d10(d.date)))} ${esc(dmy(d.date))}</b>
-        <small>${[d.labour !== '' ? `${esc(d.labour)} on site` : '', Number(d.weather_hours_lost) ? `${esc(d.weather_hours_lost)} h lost to weather` : '', Number(d.near_misses) ? `${esc(d.near_misses)} near miss` : '', d._pending ? 'not sent yet' : ''].filter(Boolean).join(' · ')}</small>
-        ${d.notes ? `<span class="snip">${esc(String(d.notes).slice(0, 120))}</span>` : ''}</span>${ic('chev', 'dim')}</button>`).join('') || '<p class="muted small pad">No diary entries yet.</p>'}</section>
-      <button class="fab" data-act="diary" data-id="" aria-label="New diary entry">${ic('plus')}<span>Diary</span></button>`;
+        <small>${[d.labour !== '' && d.labour !== undefined ? `${esc(d.labour)} on site` : '', d.weather_am ? esc(d.weather_am) : '', d._pending ? 'not sent yet' : ''].filter(Boolean).join(' · ')}</small>
+        ${d.notes ? `<span class="snip">${esc(String(d.notes).slice(0, 120))}</span>` : ''}</span>
+        ${chip(T('Files').some((f) => f.record_id === d.diary_id) ? 'In Drive' : (d.status || 'Saved'), T('Files').some((f) => f.record_id === d.diary_id) ? 'green' : 'amber')}</button>`).join('') || '<p class="muted small pad">No diary entries yet.</p>'}</section>
+      <button class="fab" data-act="dstart" data-date="" aria-label="Diary for another day">${ic('plus')}<span>Other day</span></button>`;
   }
   function diarySheet(id) {
-    const d = id ? T('Diary').find((x) => x.diary_id === id) : null;
-    const v = (k) => esc(d ? d[k] : '');
-    return `<p class="eyebrow">Site diary</p><h2>${d ? `${esc(dayName(L.d10(d.date)))} ${esc(dmy(d.date))}` : 'Today on site'}</h2>
-      ${d ? '' : `<input type="hidden" name="job_code" value="CH"><label>Date <input type="date" name="date" value="${today()}"></label>`}
-      <div class="two"><label>People on site <input type="number" inputmode="numeric" name="labour" value="${v('labour')}"></label>
-      <label>Hours lost to weather <input type="number" inputmode="decimal" step="0.5" name="weather_hours_lost" value="${v('weather_hours_lost')}"></label></div>
-      <div class="two"><label>Deliveries <input type="number" inputmode="numeric" name="deliveries" value="${v('deliveries')}"></label>
-      <label>Near misses <input type="number" inputmode="numeric" name="near_misses" value="${v('near_misses')}"></label></div>
-      <label>What happened <textarea name="notes" rows="7" placeholder="Trades on site, progress, visitors, instructions, problems">${v('notes')}</textarea></label>
-      ${d ? `<h3>Files</h3>${fileLinks(d.diary_id)}` : ''}
-      <button class="big in" data-act="savediary" data-id="${esc(id || '')}">Save</button>`;
+    const r = T('Diary').find((x) => x.diary_id === id); if (!r) return '<p>Not found.</p>';
+    const d = rowToDraft(r);
+    const f = (n, v) => (has(v) ? `<dt>${n}</dt><dd>${esc(v)}</dd>` : '');
+    return `<p class="eyebrow">Site diary</p><h2>${esc(dayName(d.date))} ${esc(L.uk(d.date))}</h2>
+      <dl>${f('Site hours', d.open || d.close ? `${d.open} to ${d.close}` : '')}${f('Time lost', d.time_lost)}${f('Weather', [d.weather_am && `AM ${d.weather_am}`, d.weather_pm && `PM ${d.weather_pm}`].filter(Boolean).join(' · '))}${f('Ground', d.ground)}
+      ${f('Labour', d.labour.filter((p) => p.on).map((p) => `${p.name}${p.trade ? ` (${p.trade})` : ''}`).join(', '))}${f('Visitors', d.visitors.map((v) => `${v.name}${v.company ? `, ${v.company}` : ''}`).join('; '))}
+      ${f('Plant', d.plant.filter((p) => p.on).map((p) => p.item).join(', '))}${f('Work in progress', d.wip || r.notes)}${f('Programme', d.programme)}${f('Safety', d.safety)}${f('Deliveries', d.deliveries)}${f('Other', d.other)}</dl>
+      <h3>Files</h3>${fileLinks(r.diary_id)}
+      <button class="big in" data-act="dshare" data-id="${esc(r.diary_id)}">Share the Word copy</button>
+      <button class="ghost wide" data-act="dstart" data-date="${esc(d.date)}">${ic('hand')}Change this diary</button>`;
   }
 
   /* ---------- settings / setup ---------- */
@@ -310,7 +527,7 @@
     const pick = $('#logPick'); if (pick) pick.onchange = () => { state.logDay = pick.value || today(); render(); };
   }
   function openSheet(html) { $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; }
-  function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); }
+  function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); if (drec) drec.stop(); }
   const form = () => { const o = {}; document.querySelectorAll('#sheet [name]').forEach((el) => { o[el.name] = el.value.trim(); }); return o; };
   const changed = (row, f) => { const c = {}; Object.keys(f).forEach((k) => { const cur = L.isIso(String(row[k])) ? L.d10(row[k]) : String(row[k] === undefined || row[k] === null ? '' : row[k]); if (cur !== f[k]) c[k] = f[k]; }); return c; };
 
@@ -379,16 +596,29 @@
       closeSheet(); save();
     },
     diary: (d) => openSheet(diarySheet(d.id)),
-    savediary: (d) => {
-      const f = form();
-      if (d.id) { const r = T('Diary').find((x) => x.diary_id === d.id); const c = changed(r, f); if (Object.keys(c).length) S.update('Diary', d.id, c, 'Updated in the app'); }
-      else {
-        const id = `${f.job_code || 'CH'}-${f.date || today()}`;
-        if (T('Diary').some((x) => x.diary_id === id)) { delete f.job_code; delete f.date; S.update('Diary', id, f, 'Updated in the app'); }
-        else S.append('Diary', { ...f, diary_id: id }, 'New diary entry from the app');
-      }
-      closeSheet(); save();
+    dstart: (d) => {
+      let date = d.date;
+      if (!date) { const v = prompt('Which day? (dd/mm/yyyy)', L.uk(today())); const m = v && v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return; date = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+      startDiary(date);
     },
+    dnext: () => goStep(dstep + 1),
+    dprev: () => goStep(dstep - 1),
+    dgo: (d) => goStep(Number(d.i)),
+    dset: (d) => { D[d.f] = D[d.f] === d.v ? '' : d.v; saveDraft(); openSheet(wizard()); },
+    dnone: (d) => { D[d.f] = d.v; goStep(dstep + 1); },
+    dmark: (d) => { D.done[d.k] = 1; if (d.k === 'visitors') D.visitors = D.visitors.filter(Boolean); goStep(dstep + 1); },
+    dsafe: () => { D.safety_ok = !D.safety_ok; saveDraft(); openSheet(wizard()); },
+    dtoggle: (d) => { const p = D[d.list][Number(d.i)]; p.on = !p.on; saveDraft(); openSheet(wizard()); },
+    drem: (d) => { D[d.list].splice(Number(d.i), 1); saveDraft(); openSheet(wizard()); },
+    dadd: (d) => {
+      const cols = d.cols.split(','); const item = {}; cols.forEach((c) => { const el = $(`#na_${c}`); item[c] = el ? el.value.trim() : ''; });
+      if (!item[cols[0]]) { toast('Give it a name first.'); return; }
+      if (d.list !== 'visitors') item.on = true;
+      D[d.list].push(item); D.done[d.list] = 1; saveDraft(); openSheet(wizard()); const first = $(`#na_${cols[0]}`); if (first) first.focus();
+    },
+    dlisten: (d) => listenInto(d.f),
+    dsave: () => saveDiary(),
+    dshare: (d) => shareDoc(d.id),
     close: closeSheet,
   };
 
@@ -397,6 +627,7 @@
     const fn = A[el.dataset.act]; if (fn) { e.preventDefault(); fn(el.dataset); }
   });
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+  $('#sheet').addEventListener('input', (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && D) { D[f] = e.target.value; saveDraft(); } });
   window.addEventListener('online', () => sync(true));
   window.addEventListener('offline', renderBar);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(true); });
