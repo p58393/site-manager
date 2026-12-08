@@ -1,5 +1,5 @@
 /* Keeps the app itself on the phone so it opens with no signal. Your data is kept separately by the app. */
-const CACHE = 'site-manager-v7';
+const CACHE = 'site-manager-v8';
 const SHELL = ['./', 'index.html', 'logic.js', 'docx.js', 'photos.js', 'store.js', 'app.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -783,21 +783,18 @@
     if (!anyKey) pk.allowCredentials = [{ type: 'public-key', id: unb64u(p.cred) }];
     return navigator.credentials.get({ publicKey: pk, signal: payReq.signal }).finally(() => { payReq = null; });
   }
-  const faceIdWhy = (err) => {
-    const n = (err && err.name) || '';
-    if (n === 'NotAllowedError') return 'Face ID was cancelled or the phone blocked it. Tap Try again.';
-    if (n === 'AbortError') return 'Face ID was interrupted. Tap Try again.';
-    if (n === 'InvalidStateError' || n === 'SecurityError') return 'The phone has lost the Face ID key for Pay. Use "Set up Face ID again".';
-    return `Face ID didn't go through${n ? ` (${n})` : ''}. Tap Try again.`;
-  };
   function payUnlocked() { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); }
   function openPay(d) {
     const p = payStore();
     if (Date.now() < payOpenUntil) { openSheet(paySheet()); return; }
     if (p.cred && hasFaceId()) {
+      // the phone has lost its key before: go straight to Face ID and make a fresh one
+      if (p.needNew || (d && d.fresh)) { payFaceIdSetup(); return; }
       // straight from the tap, so iPhone shows Face ID without asking twice
-      const anyKey = !!(d && d.any);
-      faceIdGet(anyKey).then(payUnlocked).catch((err) => { p.fails = (p.fails || 0) + 1; paySave(p); openSheet(payLocked(faceIdWhy(err), true)); });
+      faceIdGet(false).then(payUnlocked).catch((err) => {
+        const q = payStore(); q.needNew = true; paySave(q);
+        openSheet(payLocked(err && err.name === 'AbortError' ? 'Face ID was interrupted.' : 'This phone has lost its Face ID key for Pay. Tap below and it makes a new one.', true));
+      });
       return;
     }
     openSheet(p.pinHash ? payLocked('') : paySetup());
@@ -812,17 +809,18 @@
   function payLocked(msg, failed) {
     const p = payStore();
     return `<p class="eyebrow">${ic('lock')} Pay</p><h2>Pay is locked</h2>${msg ? `<p class="warnline">${esc(msg)}</p>` : ''}
-      ${p.cred && hasFaceId() ? `<button class="big in" data-act="pay"${failed ? ' data-any="1"' : ''}>${failed ? 'Try Face ID again' : 'Unlock with Face ID'}</button>` : ''}
-      ${p.pinHash ? `<label>Passcode <input type="password" inputmode="numeric" name="paypin" autocomplete="off"></label><button class="${p.cred ? 'ghost wide' : 'big in'}" data-act="paypin">Unlock</button>` : ''}
-      ${failed && hasFaceId() ? '<p class="small muted">Still not working? Setting it up again asks for Face ID (or your iPhone passcode) and replaces the old key. Your pay figures stay as they are.</p><button class="ghost wide" data-act="payfaceid">Set up Face ID again</button>' : ''}`;
+      ${p.cred && hasFaceId() ? `<button class="big in" data-act="pay"${failed ? ' data-fresh="1"' : ''}>Unlock with Face ID</button>` : ''}
+      ${failed && hasFaceId() ? '<p class="small muted">If your iPhone asks where to save the passkey, pick Passwords (iCloud) so it stays on this phone.</p>' : ''}
+      ${p.pinHash ? `<label>Passcode <input type="password" inputmode="numeric" name="paypin" autocomplete="off"></label><button class="${p.cred ? 'ghost wide' : 'big in'}" data-act="paypin">Unlock</button>` : ''}`;
   }
   function payFaceIdSetup() {
     const p = payStore();
-    navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Site Manager' }, user: { id: rnd(16), name: 'Jack', displayName: 'Jack Pinder' },
+    if (!p.uid) { p.uid = b64u(rnd(16)); paySave(p); } // same user id every time, so the iPhone replaces the old key, no pile-up
+    navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Site Manager' }, user: { id: unb64u(p.uid), name: 'Pay', displayName: 'Site Manager Pay' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 60000,
-      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' } } })
-      .then((c) => { const q = payStore(); q.cred = b64u(c.rawId); q.fails = 0; paySave(q); payUnlocked(); toast('Face ID is on for Pay.'); })
-      .catch((err) => toast(`Face ID wasn't set up${err && err.name ? ` (${err.name})` : ''}. Try again or use a passcode.`));
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' } } })
+      .then((c) => { const q = payStore(); q.cred = b64u(c.rawId); q.needNew = false; q.fails = 0; paySave(q); payUnlocked(); })
+      .catch((err) => openSheet(payLocked(err && err.name === 'NotAllowedError' ? 'Face ID was cancelled. Tap to try again.' : `Face ID didn't go through${err && err.name ? ` (${err.name})` : ''}. Tap to try again.`, true)));
   }
 
   function paySheet() {
