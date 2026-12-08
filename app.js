@@ -232,6 +232,7 @@
       <h3>Files</h3>${fileLinks(r.rfi_id)}
       <button class="big in" data-act="rshare" data-id="${esc(r.rfi_id)}">Share the Word copy</button>
       ${r.status === 'Draft' ? `<button class="ghost wide" data-act="rstartid" data-id="${esc(r.rfi_id)}">${ic('hand')}Go through the form again</button><button class="ghost wide" data-act="rsent" data-id="${esc(r.rfi_id)}">Mark as sent</button>` : ''}
+      ${r.status === 'Draft' ? `<button class="ghost wide danger" data-act="delrfi" data-id="${esc(r.rfi_id)}">Delete this draft</button><p class="small muted">Deleting frees ${esc(r.rfi_id)} for your next real RFI. It never reaches the tracker.</p>` : '<p class="small muted">Sent RFIs can\'t be deleted. If it\'s no longer needed, set the status to Withdrawn: the number stays used, as the tracker requires.</p>'}
       <h3>Update</h3>
       ${r.status === 'Draft' ? `<p class="small muted">Drafts get written up in the Chase House RFI template before they go. Change the wording here, then set it to Open once it's sent.</p><label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
       <label>Status <select name="status">${opts(listOf('RFI status', ['Draft', 'Open', 'With Architect', 'With Employer', 'Further info to follow', 'Responded', 'Closed', 'Withdrawn']), r.status)}</select></label>
@@ -1078,6 +1079,15 @@
     rbystep: () => { const b = $('#rv_dump'); if (b) R.dump = b.value; rGo(0); },
     rsave: () => saveRfi(),
     rshare: (d) => rShareDoc(d.id),
+    delrfi: (d) => {
+      const r = T('RFIs').find((x) => x.rfi_id === d.id); if (!r || r.status !== 'Draft') return;
+      if (!confirm(`Delete ${d.id} "${r.subject || ''}"? It's only a draft, so the number is freed for your next real RFI.`)) return;
+      const gone = `${d.id}-DELETED-${Date.now().toString(36)}`;
+      const unsent = S.dropCalls(d.id); // Word copy not uploaded yet? Then it never goes
+      T('Files').filter((f) => String(f.record_id) === d.id).forEach((f) => S.update('Files', f.file_id, { record_id: gone, removed: 'Yes' }, `${d.id} draft deleted`));
+      S.update('RFIs', d.id, { rfi_id: gone, removed: 'Yes', status: 'Deleted' }, 'Draft deleted in the app');
+      closeSheet(); toast(`${d.id} deleted.${unsent ? '' : ' Its Word copy is still in your Drive RFI folder and email if you want to bin it.'}`); save();
+    },
     rsent: (d) => { S.update('RFIs', d.id, { status: 'Open' }, 'Sent to Ashington Hill'); closeSheet(); toast(`${d.id} marked as sent`); save(); trackerSoon(`${d.id} sent`); },
     listen,
     saverfinew: () => {

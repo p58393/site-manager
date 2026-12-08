@@ -56,6 +56,14 @@
       if (big) await root.PH.putBlob(qid, body);
       const box = this.outbox(); box.push(big ? { qid, action: 'call', table: body.action, bodyRef: qid, reason: reason || '' } : { qid, action: 'call', table: body.action, body, reason: reason || '' }); put(K.outbox, box);
     },
+    // drop queued uploads that belong to a record (e.g. a deleted practice RFI's Word copy)
+    dropCalls(recordId) {
+      const keep = []; const gone = [];
+      this.outbox().forEach((o) => { const hit = o.action === 'call' && ((o.body && o.body.record_id === recordId) || String(o.reason || '').includes(recordId)); (hit ? gone : keep).push(o); });
+      put(K.outbox, keep);
+      gone.forEach((o) => { if (o.bodyRef && root.PH) root.PH.delBlob(o.bodyRef).catch(() => {}); });
+      return gone.length;
+    },
     update(table, id, changes, reason) {
       const box = this.outbox();
       // Still waiting to go? Fold the change into the queued append rather than sending two writes.
