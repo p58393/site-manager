@@ -206,6 +206,7 @@ a.file b{font-weight:650;margin-right:6px}
 .pmeta{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 0 10px;font-size:12.5px;color:var(--mute)}
 .photo input{margin:4px 6px 6px;width:auto;font-size:14px;padding:8px 9px;background:var(--card)}
 .mtd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 14px}.mtd div{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center}.mtd b{display:block;font-size:1.15rem}.mtd span{font-size:.75rem;color:var(--mute)}.weeks em{font-style:normal;opacity:.7;font-size:.8em}h2.mt{margin-top:22px}
+.drop{display:flex;gap:12px;align-items:center;border:1.5px dashed var(--line);border-radius:14px;padding:14px;margin:6px 0 10px;cursor:pointer;background:var(--soft)}.drop svg{width:24px;height:24px;flex:none}.drop span{display:flex;flex-direction:column}.drop small{color:var(--mute);font-size:12px}.drop input{display:none!important}body.dragging .drop,body.dragging #sheet .body{outline:2px dashed var(--accent,#2f7d4f);outline-offset:-6px}#ncrFileList .file{display:flex;align-items:center;gap:10px}#ncrFileList .file span{flex:1;min-width:0;overflow-wrap:anywhere}#ncrFileList small{display:block;color:var(--mute);font-size:12px}
 </style>
 </head>
 <body>
@@ -222,6 +223,7 @@ a.file b{font-weight:650;margin-right:6px}
 <div id="toast"></div>
 <script src="logic.js"></script>
 <script src="docx.js"></script>
+<script src="xlsx.js"></script>
 <script src="photos.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>

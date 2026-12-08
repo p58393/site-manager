@@ -221,6 +221,7 @@
         <span class="main"><span class="id">${esc(r.rfi_id.replace(/^CH-/, ''))}</span><b>${esc(r.subject || (r.question || '').slice(0, 60))}</b>
         <small>${L.rfiIsOut(r) && r.due_date ? `${L.rfiOverdue(r) ? '<span class="red">Overdue</span> · ' : ''}due ${esc(dmy(r.due_date))}` : r.responded_date ? `answered ${esc(dmy(r.responded_date))}` : `raised ${esc(dmy(r.raised_date))}`}${r._pending ? ' · not sent yet' : ''}</small></span>
         ${chip(r.status, statusKind(r.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
+      <button class="ghost wide" data-act="tracker">${ic('file')}Email me the RFI tracker</button>
       <button class="fab" data-act="newrfi" aria-label="New RFI">${ic('mic')}<span>New RFI</span></button>`;
   }
   function rfiSheet(id) {
@@ -414,6 +415,32 @@
       email: true, subject: `${r.rfi_id} ${r.subject || ''}`.trim(), note: `${r.rfi_id}, ${r.priority === 'Urgent' ? 'urgent, ' : ''}answer needed by ${ruk(r.due)}. Addressed to ${r.sent_to}.` }, `Word copy of ${r.rfi_id}`);
     return true;
   }
+  /* ---------- RFI tracker: Ashington Hill's .xlsx, filled from the RFIs and emailed after every change ---------- */
+  const TRACKER_TPL_ID = '1PWw0zpNEO3e8ie6cwJlhy4SvC3yF0fka';
+  const TRACKER_NAME = 'CH RFI tracker (Ashington Hill).xlsx';
+  const tTplCached = () => { try { return localStorage.getItem('sm.tpl.tracker'); } catch (e) { return null; } };
+  async function ensureTrackerTemplate() {
+    if (tTplCached() || !navigator.onLine || !S.cfg()) return !!tTplCached();
+    try { const f = await S.call({ action: 'getFile', id: TRACKER_TPL_ID }); localStorage.setItem('sm.tpl.tracker', f.base64); return true; } catch (e) { return false; }
+  }
+  let trackerTimer = null;
+  function trackerSoon(why) { clearTimeout(trackerTimer); trackerTimer = setTimeout(() => sendTracker(false, why), 1500); }
+  async function sendTracker(manual, why) {
+    if (!(await ensureTrackerTemplate())) { if (manual) toast('Need signal once to fetch the tracker.'); else localStorage.setItem('sm.tracker.owed', why || 'RFIs changed'); return; }
+    const rfis = T('RFIs'); let made;
+    try { made = await XLSXT.fillTracker(b64ToBytes(tTplCached()), rfis, today()); } catch (e) {
+      localStorage.removeItem('sm.tpl.tracker'); localStorage.setItem('sm.tracker.owed', why || 'RFIs changed');
+      if (manual) toast('Couldn\'t make the tracker this time. It will try again next time you have signal.'); return;
+    }
+    const { blob, count } = made;
+    const open = rfis.filter((r) => r.rfi_id && !/draft/i.test(r.status || '') && !/closed|withdrawn|respon/i.test(r.status || '')).length;
+    await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: TRACKER_NAME, mime: blob.type, base64: await blobToB64(blob), record_id: 'CH-RFI-TRACKER', file_type: 'Tracker', job_code: 'CH',
+      email: true, subject: `Chase House RFI tracker ${dmy(today())}`, note: `${why ? `${why}. ` : ''}${count} RFIs on the tracker, ${open} still waiting for an answer.` }, 'RFI tracker');
+    localStorage.removeItem('sm.tracker.owed');
+    if (manual) toast('Tracker made. It goes to Drive and your email when you have signal.');
+    save();
+  }
+
   async function saveRfi() {
     const missing = RSTEPS.slice(0, -1).filter((s) => !rDone(s.k));
     if (missing.length && !confirm(`${missing.map((s) => s.t).join(', ')} not filled in. Save anyway?`)) return;
@@ -423,7 +450,7 @@
       raised_date: r.raised, due_date: r.due, raised_by: 'Jack Pinder', sent_to: r.sent_to, copied_to: r.copied_to, cost_effect: r.cost_effect, est_cost_gbp: r.cost_effect === 'Yes' ? r.cost : '',
       programme_effect: r.programme_effect, est_delay_days: r.programme_effect === 'Yes' ? r.days : '', source: 'App, guided' };
     S.queueCall({ action: 'addColumns', table: 'RFIs', columns: ['attachments', 'copied_to'] }, 'RFI form fields');
-    if (r.existing) S.update('RFIs', r.rfi_id, row, 'RFI changed in the app');
+    if (r.existing) { S.update('RFIs', r.rfi_id, row, 'RFI changed in the app'); if (!/draft/i.test(String((T('RFIs').find((x) => x.rfi_id === r.rfi_id) || {}).status || ''))) trackerSoon(`${r.rfi_id} changed`); }
     else S.append('RFIs', { ...row, rfi_id: r.rfi_id, status: 'Draft', notes: '' }, 'RFI written in the app');
     await ensureRfiTemplate();
     const ok = await rQueueDoc(r);
@@ -463,23 +490,61 @@
         ${chip(n.priority === 'Urgent' && isOpen(n) ? 'Urgent' : n.status, n.priority === 'Urgent' && isOpen(n) ? 'red' : statusKind(n.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
       <button class="fab" data-act="newncr" aria-label="New NCR">${ic('plus')}<span>New NCR</span></button>`;
   }
-  function ncrSheet(id) {
+  const NCR_FOLDER_ID = '1IAn1PRkA2786XMRTmaMfxyHf1sZQRxMC';
+  const NCR_FROM = 'Ashington Hill (Chris Lyford MRICS)';
+  let ncrFiles = []; let ncrMode = 'received';
+  const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,image/*';
+  function ncrFileList() {
+    return ncrFiles.length ? ncrFiles.map((f, i) => `<div class="file">${ic('file')}<span><b>${esc(f.name)}</b><small>${Math.max(1, Math.round(f.size / 1024))} KB · goes to Drive when you save</small></span><button class="iconbtn" data-act="ncrfilerem" data-i="${i}" aria-label="Remove">${ic('close')}</button></div>`).join('') : '';
+  }
+  function ncrDrop(label) {
+    return `<label class="drop" id="ncrDrop">${ic('file')}<span><b>${esc(label)}</b><small>PDF, Word or photo. On a computer you can drag it here.</small></span><input type="file" accept="${ACCEPT}" multiple data-ncrfile="1"></label>
+      <div id="ncrFileList">${ncrFileList()}</div>`;
+  }
+  function ncrSheet(id, keepFiles) {
+    if (!keepFiles) ncrFiles = [];
     const n = id ? T('NCRs').find((x) => x.ncr_id === id) : null;
     const v = (k) => esc(n ? (L.isIso(String(n[k])) ? L.d10(n[k]) : n[k]) : '');
-    return `<p class="eyebrow">${n ? `${esc(n.ncr_id)}${n.ref_on_form ? ` · form ref ${esc(n.ref_on_form)}` : ''}` : `New NCR · ${esc(S.nextNumber('NCRs', 'CH'))}`}</p>
-      <h2>${n ? esc(n.location || 'NCR') : 'Something not right'}</h2>
-      ${n ? `<p class="small muted">Raised ${esc(dmy(n.raised_date))}${n.issued_to ? ` · issued to ${esc(n.issued_to)}` : ''}</p>` : `<input type="hidden" name="job_code" value="CH">
-      <div class="two"><label>Issued to <input name="issued_to"></label><label>Ref on form <input name="ref_on_form" placeholder="If it has one"></label></div>`}
+    const rec = !n && ncrMode === 'received';
+    const head = n ? `<p class="eyebrow">${esc(n.ncr_id)}${n.ref_on_form ? ` · their ref ${esc(n.ref_on_form)}` : ''}</p>
+      <h2>${esc(n.location || 'NCR')}</h2>
+      <p class="small muted">Raised ${esc(dmy(n.raised_date || n.found_date))}${n.raised_by ? ` by ${esc(n.raised_by)}` : ''}${n.issued_to ? ` · issued to ${esc(n.issued_to)}` : ''}</p>`
+      : `<p class="eyebrow">New NCR · ${esc(S.nextNumber('NCRs', 'CH'))}</p>
+      <div class="seg"><button class="${rec ? 'on' : ''}" data-act="ncrmode" data-m="received">I've received one</button><button class="${rec ? '' : 'on'}" data-act="ncrmode" data-m="raising">I'm raising one</button></div>
+      <input type="hidden" name="job_code" value="CH">
+      ${rec ? `${ncrDrop('Attach the NCR you were sent')}
+      <div class="two"><label>Raised by <input name="raised_by" value="${esc(NCR_FROM)}"></label><label>Their ref <input name="ref_on_form" placeholder="e.g. CH-NCR-RF-003"></label></div>
+      <div class="two"><label>Date on the NCR <input type="date" name="raised_date" value="${esc(today())}"></label><label>Issued to <input name="issued_to" value="Marshway Contracts Ltd"></label></div>`
+      : `<div class="two"><label>Issued to <input name="issued_to"></label><label>Ref on form <input name="ref_on_form" placeholder="If it has one"></label></div>`}`;
+    return `${head}
       <label>Where <input name="location" value="${v('location')}"></label>
       <label>What's wrong <textarea name="description" rows="5">${v('description')}</textarea></label>
-      <label>Put right by doing <textarea name="corrective_action" rows="3">${v('corrective_action')}</textarea></label>
+      <label>${rec ? 'What they want done' : 'Put right by doing'} <textarea name="corrective_action" rows="3">${v('corrective_action')}</textarea></label>
       <div class="two"><label>Priority <select name="priority">${opts(listOf('Priority', ['Standard', 'Urgent']), n ? n.priority : 'Standard')}</select></label>
       <label>Status <select name="status">${opts(listOf('NCR status', ['Open', 'Action in progress', 'Closed']), n ? n.status : 'Open')}</select></label></div>
       <div class="two"><label>Put right by <input type="date" name="target_date" value="${v('target_date')}"></label>
       <label>Closed on <input type="date" name="closed_date" value="${v('closed_date')}"></label></div>
       <label>Notes <textarea name="notes" rows="3">${v('notes')}</textarea></label>
-      ${n ? `<h3>Files</h3>${fileLinks(n.ncr_id)}` : ''}
+      ${n ? `<h3>Files</h3>${fileLinks(n.ncr_id)}${ncrDrop('Add a file (close-out photos, their reply…)')}` : (rec ? '' : ncrDrop('Attach photos or a file (optional)'))}
       <button class="big in" data-act="savencr" data-id="${esc(id || '')}">Save</button>`;
+  }
+  function addNcrFiles(list) {
+    Array.from(list || []).forEach((f) => { if (f && f.size) ncrFiles.push(f); });
+    const box = $('#ncrFileList'); if (box) box.innerHTML = ncrFileList();
+  }
+  const extOf = (f) => { const m = String(f.name || '').match(/\.([A-Za-z0-9]{2,5})$/); return m ? m[1].toLowerCase() : (/png/.test(f.type) ? 'png' : /jpe?g|heic/.test(f.type) ? 'jpg' : /pdf/.test(f.type) ? 'pdf' : 'bin'); };
+  async function queueNcrFiles(ncrId, label, files) {
+    const existing = T('Files').filter((f) => String(f.record_id) === ncrId).length;
+    let k = existing;
+    for (const f of files) {
+      k += 1;
+      let blob = f; let ext = extOf(f);
+      if (/^image\//.test(f.type) && window.PH) { try { const r = await PH.resize(f, 2000); blob = new Blob([r.buf], { type: 'image/jpeg' }); ext = 'jpg'; } catch (e) { /* keep the original */ } }
+      const base = String(f.name || '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9 .\-_]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50);
+      const name = `${ncrId} ${String(k).padStart(2, '0')}${base ? ` ${base}` : ''}.${ext}`;
+      await S.queueCall({ action: 'saveFile', folderId: NCR_FOLDER_ID, name, mime: blob.type || 'application/octet-stream', base64: await blobToB64(blob),
+        record_id: ncrId, file_type: k === 1 ? label : `${label} ${k}`, job_code: 'CH' }, `${ncrId} file ${k}`);
+    }
   }
 
   /* ---------- Diary: guided, section by section, then filled into the Marshway template ---------- */
@@ -718,6 +783,8 @@
   async function catchUpDocs() { // diaries saved before the template reached this phone
     const need = T('Diary').filter((r) => r.status === 'Needs Word copy' && !r._pending);
     ensureRfiTemplate();
+    if (localStorage.getItem('sm.tracker.owed')) sendTracker(false, localStorage.getItem('sm.tracker.owed'));
+    else ensureTrackerTemplate();
     if (window.PH) PH.prune(30, T('Diary').filter((r) => !r._pending).map((r) => L.d10(r.date))).catch(() => {});
     const haveTpl = await ensureTemplate(); // fetched once while there's signal, so diaries can be made offline later
     if (!need.length || !haveTpl) return;
@@ -1011,7 +1078,7 @@
     rbystep: () => { const b = $('#rv_dump'); if (b) R.dump = b.value; rGo(0); },
     rsave: () => saveRfi(),
     rshare: (d) => rShareDoc(d.id),
-    rsent: (d) => { S.update('RFIs', d.id, { status: 'Open' }, 'Sent to Ashington Hill'); closeSheet(); toast(`${d.id} marked as sent`); save(); },
+    rsent: (d) => { S.update('RFIs', d.id, { status: 'Open' }, 'Sent to Ashington Hill'); closeSheet(); toast(`${d.id} marked as sent`); save(); trackerSoon(`${d.id} sent`); },
     listen,
     saverfinew: () => {
       const f = form(); if (!f.question) { toast('Say or type the question first.'); return; }
@@ -1022,23 +1089,31 @@
     saverfi: (d) => {
       const r = T('RFIs').find((x) => x.rfi_id === d.id); const c = changed(r, form());
       if (c.status === 'Responded' && !r.responded_date && !c.responded_date) c.responded_date = today();
-      if (Object.keys(c).length) S.update('RFIs', d.id, c, 'Updated in the app');
+      if (Object.keys(c).length) { S.update('RFIs', d.id, c, 'Updated in the app'); trackerSoon(`${d.id} updated`); }
       closeSheet(); save();
     },
     ncrseg: (d) => { state.ncrSeg = d.seg; render(); },
     ncr: (d) => openSheet(ncrSheet(d.id)),
-    newncr: () => openSheet(ncrSheet(null)),
-    savencr: (d) => {
-      const f = form();
+    newncr: () => { ncrMode = 'received'; openSheet(ncrSheet(null)); },
+    savencr: async (d) => {
+      const f = form(); const files = ncrFiles.slice();
       if (f.status === 'Closed' && !f.closed_date) f.closed_date = today();
-      if (d.id) { const n = T('NCRs').find((x) => x.ncr_id === d.id); const c = changed(n, f); if (Object.keys(c).length) S.update('NCRs', d.id, c, 'Updated in the app'); }
+      let id = d.id;
+      if (id) { const n = T('NCRs').find((x) => x.ncr_id === id); const c = changed(n, f); if (Object.keys(c).length) S.update('NCRs', id, c, 'Updated in the app'); }
       else {
-        if (!f.description) { toast('Say what\'s wrong first.'); return; }
-        const job = f.job_code || 'CH'; const t = today();
-        S.append('NCRs', { ...f, ncr_id: S.nextNumber('NCRs', job), job_code: job, raised_date: t, found_date: t, raised_by: 'Jack Pinder' }, 'New NCR from the app');
+        if (!f.description && !f.location && !files.length) { toast('Attach the NCR or say what\'s wrong first.'); return; }
+        const job = f.job_code || 'CH'; const t = today(); id = S.nextNumber('NCRs', job);
+        const rec = ncrMode === 'received';
+        S.append('NCRs', { ...f, ncr_id: id, job_code: job, raised_date: f.raised_date || t, found_date: f.raised_date || t, raised_by: f.raised_by || 'Jack Pinder',
+          location: f.location || (files[0] ? files[0].name.replace(/\.[^.]*$/, '') : '') }, rec ? 'NCR received, added in the app' : 'New NCR from the app');
       }
-      closeSheet(); save();
+      ncrFiles = []; closeSheet();
+      if (files.length) { await queueNcrFiles(id, d.id ? 'NCR file' : 'NCR', files); toast(`${id} saved. ${files.length} file${files.length > 1 ? 's go' : ' goes'} to Drive when you have signal.`); }
+      save();
     },
+    ncrmode: (d) => { const keep = form(); ncrMode = d.m; openSheet(ncrSheet(null, true)); Object.entries(keep).forEach(([k, v]) => { const el = $(`#sheet [name="${k}"]`); if (el && v && !['raised_by', 'issued_to', 'raised_date'].includes(k)) el.value = v; }); },
+    ncrfilerem: (d) => { ncrFiles.splice(Number(d.i), 1); addNcrFiles([]); },
+    tracker: () => sendTracker(true),
     diary: (d) => openSheet(diarySheet(d.id)),
     dstart: (d) => {
       let date = d.date;
@@ -1080,6 +1155,18 @@
   });
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
   document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[type=file][data-photo-date]')) addPhotos(e.target); });
+  $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.ncrfile) { addNcrFiles(e.target.files); e.target.value = ''; } });
+  // drag an NCR from your email or desktop onto the NCR screen, or onto an open NCR
+  const dropOk = () => state.tab === 'ncrs' || !!$('#sheet.open #ncrDrop');
+  document.addEventListener('dragover', (e) => { if (dropOk() && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); document.body.classList.add('dragging'); } });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+  document.addEventListener('drop', (e) => {
+    document.body.classList.remove('dragging');
+    if (!dropOk() || !e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault(); const files = Array.from(e.dataTransfer.files);
+    if (!$('#sheet.open #ncrDrop')) { ncrMode = 'received'; openSheet(ncrSheet(null)); }
+    addNcrFiles(files); toast(`${files.length} file${files.length > 1 ? 's' : ''} attached. Fill in what you can and save.`);
+  });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.pc) PH.update(e.target.dataset.pc, { caption: e.target.value.trim() }); });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.pay) payInput(e.target); });
   $('#sheet').addEventListener('input', (e) => {
