@@ -24,6 +24,7 @@
     stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
     file: '<path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18"/>',
     tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
     sync: '<path d="M19 12a7 7 0 0 1-12.2 4.7M5 12a7 7 0 0 1 12.2-4.7"/><path d="M17.5 3.5v4h-4M6.5 20.5v-4h4"/>',
   };
   const ic = (n, cls) => `<svg class="ic${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -70,11 +71,20 @@
   /* ---------- shared: one day's movements ---------- */
   function timeline(date, editable) {
     const tl = T('TimeLog'); const gp = T('Gaps');
-    const ev = L.events(tl).filter((e) => e.date === date);
+    const ev = L.events(tl, true).filter((e) => e.date === date && !(e.finished));
+    const fin = L.finishes(tl)[date];
     const gaps = L.gaps(tl, gp).filter((g) => g.date === date);
-    if (!ev.length) return '<p class="muted small pad">Nothing logged for this day.</p>';
-    const rows = [];
+    if (!ev.length && !fin) return '<p class="muted small pad">Nothing logged for this day.</p>';
+    const rows = []; let finShown = false;
+    const finRow = () => `<div class="tl out fin${editable ? ' tap' : ''}"${editable ? ` data-act="setfinish" data-date="${esc(date)}"` : ''}><span class="t">${esc(fin.time)}</span><span class="dot"></span>
+        <span class="what"><b>Finished work for the day</b><small>Hours stop here</small></span>${editable ? ic('chev', 'dim') : ''}</div>`;
     ev.forEach((e, i) => {
+      if (fin && !finShown && e.time > fin.time) { rows.push(finRow()); finShown = true; }
+      if (e.ignored) {
+        rows.push(`<div class="tl out ignored${editable ? ' tap' : ''}"${editable ? ` data-act="editev" data-id="${esc(e.event_id)}"` : ''}><span class="t">${esc(e.time)}</span><span class="dot"></span>
+        <span class="what"><b>${e.event === 'Arrived site' ? 'Arrived' : 'Left'} ${esc(jobName(e.job_code))}</b><small>After you finished, not counted</small></span>${editable ? ic('chev', 'dim') : ''}</div>`);
+        return;
+      }
       const src = e.source === 'iPhone' ? (e.edited === 'Yes' ? `iPhone · edited${e.original_time ? `, was ${L.t5(e.original_time)}` : ''}` : 'iPhone') : e.source === 'Manual' ? 'Added by you' : e.source === 'Clock button' ? 'Clock button' : (e.source || '');
       const inn = e.event === 'Arrived site';
       rows.push(`<div class="tl ${inn ? 'in' : 'out'}${editable ? ' tap' : ''}"${editable ? ` data-act="editev" data-id="${esc(e.event_id)}"` : ''}>
@@ -87,6 +97,7 @@
           <div class="seg mini"><button class="${g.personal ? '' : 'on'}" data-act="gap" data-type="Work" data-g='${esc(JSON.stringify(g))}'>Work</button><button class="${g.personal ? 'on' : ''}" data-act="gap" data-type="Personal" data-g='${esc(JSON.stringify(g))}'>Personal</button></div></div>`);
       }
     });
+    if (fin && !finShown) rows.push(finRow());
     return `<div class="timeline">${rows.join('')}</div>`;
   }
 
@@ -98,7 +109,7 @@
   }
   function today_() {
     const tl = T('TimeLog'); const gp = T('Gaps'); const t = today();
-    const st = L.onSite(tl); const ds = L.days(tl, gp); const td = ds.find((d) => d.date === t); const wk = L.week(ds);
+    const st = L.onSite(tl); const ds = L.days(tl, gp); const td = ds.find((d) => d.date === t); const wk = L.week(ds); const fin = L.finishes(tl)[t];
     const rfis = T('RFIs'); const od = rfis.filter((r) => L.rfiOverdue(r)); const drafts = rfis.filter(L.rfiIsDraft);
     const ncrs = T('NCRs').filter((n) => n.status !== 'Closed' && L.isIso(String(n.target_date))).sort((a, b) => (a.target_date < b.target_date ? -1 : 1));
     const attn = [];
@@ -109,9 +120,12 @@
     return `
     <p class="date">${esc(dayName(t))} ${esc(L.uk(t))}</p>
     <section class="card hero ${st.open ? 'on' : ''}">
-      <div class="state"><span class="pulse"></span>${st.open ? 'On site' : 'Off site'}</div>
-      ${st.open ? `<h1>${esc(jobName(st.job_code))}</h1><p class="sub">Since ${esc(st.since)} · ${esc(sourceLine(st))}</p>` : `<h1>Not clocked in</h1><p class="sub">Your iPhone logs you in when you arrive. Use the button if it doesn't.</p><div class="seg jobs">${jobChips}</div>`}
+      <div class="state"><span class="pulse"></span>${fin ? 'Done' : st.open ? 'On site' : 'Off site'}</div>
+      ${fin ? `<h1>Finished for today</h1><p class="sub">Stopped work at ${esc(fin.time)} · ${td && td.hours !== null ? `${td.hours.toFixed(1)} h paid` : ''}. Anything your iPhone logs after that doesn't count.</p>
+      <button class="ghost wide" data-act="unfinish" data-id="${esc(fin.event_id || '')}">I'm back at work, undo</button>`
+    : `${st.open ? `<h1>${esc(jobName(st.job_code))}</h1><p class="sub">Since ${esc(st.since)} · ${esc(sourceLine(st))}</p>` : `<h1>Not clocked in</h1><p class="sub">Your iPhone logs you in when you arrive. Use the button if it doesn't.</p><div class="seg jobs">${jobChips}</div>`}
       <button class="big ${st.open ? 'out' : 'in'}" data-act="${st.open ? 'clockout' : 'clockin'}">${st.open ? 'Clock out' : 'Clock in'}</button>
+      ${st.open || (td && td.hours) ? `<button class="ghost wide" data-act="finish">${ic('stop')}Finish work for today</button>` : ''}`}
     </section>
     <section class="card stats">
       <div><b>${td && td.hours !== null ? td.hours.toFixed(1) : '0.0'}</b><span>hours today</span></div>
@@ -138,13 +152,25 @@
     save();
   }
 
+  function finish(date, time) {
+    const t = time || nowHM(); const d = date || today();
+    const st = L.onSite(T('TimeLog'));
+    const prev = L.finishes(T('TimeLog'))[d];
+    if (prev && prev.event_id) S.update('TimeLog', prev.event_id, { time: t, edited: 'Yes' }, 'Finish time changed');
+    else S.append('TimeLog', { job_code: st.open ? st.job_code : '', date: d, time: t, event: 'Finished day', source: date ? 'Manual' : 'Finish button', edited: 'No' }, 'Finished for the day');
+    toast(`Finished for ${d === today() ? 'today' : L.uk(d)} at ${t}. Nothing after that counts.`);
+    save();
+  }
+
   /* ---------- Hours ---------- */
   function log_() {
     const tl = T('TimeLog'); const gp = T('Gaps');
     const ds = L.days(tl, gp); const wk = L.week(ds);
     const sel = state.logDay || today();
     const day = ds.find((d) => d.date === sel);
+    const leave = payStore().leave[sel] || '';
     return `
+    <button class="card cta" data-act="pay">${ic('lock')}<span><b>Pay and payslips</b><small>Your overtime and take-home, worked out from these hours</small></span>${ic('chev', 'dim')}</button>
     <section class="card">
       <div class="head"><h2>Week from ${esc(L.uk(wk.week))}</h2><span class="big-num">${wk.hours.toFixed(1)} h</span></div>
       <div class="days">
@@ -158,9 +184,18 @@
       <div class="head"><h2>${esc(dayName(sel))} ${esc(L.uk(sel))}</h2><input type="date" id="logPick" value="${esc(sel)}" aria-label="Pick a day"></div>
       ${day ? `<p class="small muted">Paid ${day.hours === null ? '–' : `${day.hours.toFixed(1)} h`} · unpaid ${day.unpaid_mins === null ? '–' : `${day.unpaid_mins} min`}</p>` : ''}
       ${timeline(sel, true)}
+      <div class="leave"><span class="small muted">Day off?</span><div class="seg mini">${[['', 'Working'], ['Holiday', 'Holiday'], ['Sick', 'Sick']].map(([v, n]) => `<button class="${leave === v ? 'on' : ''}" data-act="leave" data-date="${esc(sel)}" data-v="${v}">${n}</button>`).join('')}</div></div>
       <button class="ghost wide" data-act="addev">${ic('plus')}Add a missing in or out</button>
+      <button class="ghost wide" data-act="setfinish" data-date="${esc(sel)}">${ic('stop')}${L.finishes(tl)[sel] ? 'Change the time you finished' : 'Set the time you finished work'}</button>
     </section>
-    <p class="note">Paid time runs from your first arrival to your last departure. 30 minutes comes off days over 6 hours. Time away of 15 minutes or more counts as work unless you mark it personal.</p>`;
+    <p class="note">Paid time runs from your first arrival to your last departure, or to when you tapped Finish work, whichever is first. 30 minutes comes off days over 6 hours. Time away of 15 minutes or more counts as work unless you mark it personal.</p>`;
+  }
+  function finSheet(date) {
+    const f = L.finishes(T('TimeLog'))[date];
+    return `<h2>When did you finish work?</h2><p class="small muted">${esc(dayName(date))} ${esc(L.uk(date))}. Anything logged after this time won't count towards your hours.</p>
+      <label>Finished at <input type="time" name="fintime" value="${esc(f ? f.time : nowHM())}" required></label>
+      <button class="big in" data-act="savefinish" data-date="${esc(date)}">Save</button>
+      ${f ? `<button class="ghost wide danger" data-act="unfinish" data-id="${esc(f.event_id || '')}">Remove the finish time</button>` : ''}`;
   }
   function evSheet(id) {
     const e = id ? T('TimeLog').find((x) => String(x.event_id) === String(id)) : null;
@@ -374,7 +409,8 @@
   async function rMakeDoc(r) { const t = rTplCached(); if (!t) return null; return DOCX.fillRfi(b64ToBytes(t), rDocData(r)); }
   async function rQueueDoc(r) {
     const blob = await rMakeDoc(r); if (!blob) return false;
-    S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: rDocName(r), mime: blob.type, base64: await blobToB64(blob), record_id: r.rfi_id, file_type: 'RFI sent', job_code: 'CH' }, `Word copy of ${r.rfi_id}`);
+    S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: rDocName(r), mime: blob.type, base64: await blobToB64(blob), record_id: r.rfi_id, file_type: 'RFI sent', job_code: 'CH',
+      email: true, subject: `${r.rfi_id} ${r.subject || ''}`.trim(), note: `${r.rfi_id}, ${r.priority === 'Urgent' ? 'urgent, ' : ''}answer needed by ${ruk(r.due)}. Addressed to ${r.sent_to}.` }, `Word copy of ${r.rfi_id}`);
     return true;
   }
   async function saveRfi() {
@@ -392,7 +428,7 @@
     const ok = await rQueueDoc(r);
     localStorage.removeItem(rkey); R = null; closeSheet();
     state.tab = 'rfis'; state.rfiSeg = 'draft';
-    toast(ok ? `${r.rfi_id} saved. The Word copy goes to Drive when you have signal.` : `${r.rfi_id} saved. The Word copy will be made next time you have signal.`);
+    toast(ok ? `${r.rfi_id} saved. The Word copy goes to Drive and your email when you have signal.` : `${r.rfi_id} saved. The Word copy will be made next time you have signal.`);
     save();
   }
   async function rShareDoc(id) {
@@ -610,11 +646,14 @@
   }
   const b64ToBytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
   const blobToB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
-  const docName = (date) => `CH Daily Site Diary ${date}.docx`;
+  const docName = (date) => `CH Site Diary ${date.slice(8, 10)}-${date.slice(5, 7)}-${date.slice(0, 4)}.docx`;
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthFolder = (date) => `${date.slice(0, 7)} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
   async function makeDoc(d) { const t = tplCached(); if (!t) return null; return DOCX.fillDiary(b64ToBytes(t), docData(d)); }
   async function queueDoc(d) {
     const blob = await makeDoc(d); if (!blob) return false;
-    S.queueCall({ action: 'saveFile', name: docName(d.date), mime: blob.type, base64: await blobToB64(blob), record_id: d.id, file_type: 'Diary sheet', job_code: 'CH' }, `Diary document for ${L.uk(d.date)}`);
+    S.queueCall({ action: 'saveFile', name: docName(d.date), subfolder: monthFolder(d.date), mime: blob.type, base64: await blobToB64(blob), record_id: d.id, file_type: 'Diary sheet', job_code: 'CH',
+      email: true, subject: `Site diary ${L.uk(d.date)}, Chase House`, note: `Daily site diary for ${dayName(d.date)} ${L.uk(d.date)}.` }, `Diary document for ${L.uk(d.date)}`);
     return true;
   }
   async function saveDiary() {
@@ -630,7 +669,7 @@
     const ok = await queueDoc(d);
     if (!ok) S.update('Diary', d.id, { status: 'Needs Word copy' }, 'Template not on this phone yet');
     localStorage.removeItem(dkey(d.date)); D = null; closeSheet();
-    toast(ok ? 'Diary saved. The Word copy goes to Drive when you have signal.' : 'Diary saved. The Word copy will be made next time you have signal.');
+    toast(ok ? 'Diary saved. The Word copy goes to Drive and your email when you have signal.' : 'Diary saved. The Word copy will be made next time you have signal.');
     save();
   }
   async function catchUpDocs() { // diaries saved before the template reached this phone
@@ -673,6 +712,124 @@
       <button class="big in" data-act="dshare" data-id="${esc(r.diary_id)}">Share the Word copy</button>
       <button class="ghost wide" data-act="dstart" data-date="${esc(d.date)}">${ic('hand')}Change this diary</button>`;
   }
+
+
+  /* ---------- Pay: locked behind Face ID, worked out on the phone, never sent anywhere ---------- */
+  const PKEY = 'sm.pay';
+  const payStore = () => { try { return { set: {}, months: {}, leave: {}, ...JSON.parse(localStorage.getItem(PKEY) || '{}') }; } catch (e) { return { set: {}, months: {}, leave: {} }; } };
+  const paySave = (p) => { try { localStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) { /* full */ } };
+  const gbp = (n) => (Number(n) || 0).toLocaleString('en-GB', { style: 'currency', currency: 'GBP' });
+  const monthName = (ym) => new Date(`${ym}-15T12:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const monthShort = (ym) => new Date(`${ym}-15T12:00`).toLocaleDateString('en-GB', { month: 'short' });
+  let payOpenUntil = 0; let payMonthSel = null;
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const hasFaceId = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+  async function sha(t) { return b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`site-manager:${t}`))); }
+
+  function openPay() {
+    const p = payStore();
+    if (Date.now() < payOpenUntil) { openSheet(paySheet()); return; }
+    if (p.cred && hasFaceId()) {
+      // straight from the tap, so iPhone shows Face ID without asking twice
+      navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id: unb64u(p.cred) }], userVerification: 'required', timeout: 60000 } })
+        .then(() => { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); })
+        .catch(() => openSheet(payLocked('Face ID didn\'t go through.')));
+      return;
+    }
+    openSheet(p.pinHash ? payLocked('') : paySetup());
+  }
+  function paySetup() {
+    return `<p class="eyebrow">${ic('lock')} Pay</p><h2>Lock your pay with Face ID</h2>
+      <p class="small muted">Your pay figures are worked out on this phone from your hours. They're never sent to the Database or Drive. Face ID keeps them private if someone else picks up your phone.</p>
+      ${hasFaceId() ? '<button class="big in" data-act="payfaceid">Turn on Face ID</button>' : ''}
+      <label>${hasFaceId() ? 'Or use a passcode instead' : 'Choose a passcode'} <input type="password" inputmode="numeric" name="paypin" placeholder="At least 4 digits" autocomplete="off"></label>
+      <button class="ghost wide" data-act="paypinset">Use this passcode</button>`;
+  }
+  function payLocked(msg) {
+    const p = payStore();
+    return `<p class="eyebrow">${ic('lock')} Pay</p><h2>Pay is locked</h2>${msg ? `<p class="warnline">${esc(msg)}</p>` : ''}
+      ${p.cred && hasFaceId() ? '<button class="big in" data-act="pay">Unlock with Face ID</button>' : ''}
+      ${p.pinHash ? `<label>Passcode <input type="password" inputmode="numeric" name="paypin" autocomplete="off"></label><button class="${p.cred ? 'ghost wide' : 'big in'}" data-act="paypin">Unlock</button>` : ''}`;
+  }
+  function payFaceIdSetup() {
+    const p = payStore();
+    navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Site Manager' }, user: { id: rnd(16), name: 'Jack', displayName: 'Jack Pinder' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 60000,
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' } } })
+      .then((c) => { p.cred = b64u(c.rawId); paySave(p); payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); toast('Face ID is on for Pay.'); })
+      .catch(() => toast('Face ID wasn\'t set up. You can use a passcode instead.'));
+  }
+
+  function paySheet() {
+    const p = payStore(); const set = { ...L.PAY_DEFAULTS, ...p.set };
+    const cur = today().slice(0, 7);
+    const sel = payMonthSel || cur;
+    const ds = L.days(T('TimeLog'), T('Gaps'));
+    const sickIn = (ym) => Object.entries(p.leave).filter(([d, w]) => w === 'Sick' && d.slice(0, 7) === ym).length;
+    const mo = { sick: sickIn(sel), ...(p.months[sel] || {}) };
+    const ps = L.payslip(sel, ds, p.leave, set, mo);
+    const nextPs = L.payslip(L.nextMonth(cur), ds, p.leave, set, {});
+    const months = []; for (let m = '2026-08'; m <= L.nextMonth(cur); m = L.nextMonth(m)) months.push(m);
+    const line = (label, v, cls) => `<div class="pl${cls ? ` ${cls}` : ''}"><span>${label}</span><b>${v}</b></div>`;
+    const actual = Number((p.months[sel] || {}).actualNet);
+    const diff = actual ? Math.round((actual - ps.net) * 100) / 100 : null;
+    const whyDiff = diff === null ? '' : Math.abs(diff) < 0.02 ? '<p class="okline">Matches your payslip.</p>'
+      : `<p class="warnline">Your payslip is ${gbp(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than this.${ps.sl && Math.abs(diff - ps.sl) < 1 ? ' That\'s the student loan: your payslip isn\'t taking it.' : ' Check the overtime hours and any extra pay above.'}</p>`;
+    const inp = (scope, k, label, v, ph, type) => `<label>${label}<input data-pay="${scope}" data-k="${k}" ${type ? `type="${type}"` : 'inputmode="decimal"'} value="${esc(v === undefined || v === null ? '' : v)}" placeholder="${esc(ph || '')}"></label>`;
+    return `<p class="eyebrow">${ic('lock')} Pay · worked out on this phone only</p>
+      <div class="seg mini months">${months.map((m) => `<button class="${m === sel ? 'on' : ''}" data-act="paymonth" data-m="${m}">${esc(monthShort(m))}</button>`).join('')}</div>
+      <h2>Payslip for ${esc(monthName(sel))}</h2>
+      <div class="paybig"><span>Take-home</span><b>${gbp(ps.net)}</b><small>Paid ${esc(L.uk(ps.payDate))}${sel > cur ? ' · so far, from the hours logged' : ''}</small></div>
+      <div class="payslip">
+        <h3>Additions</h3>
+        ${line('Monthly pay', gbp(ps.salary))}
+        ${line(`${ps.otHours} hours @ ${gbp(ps.rate)}<small>overtime worked in ${esc(monthName(ps.workMonth))}${ps.otOverridden ? ', your figure' : ''}</small>`, gbp(ps.otPay))}
+        ${ps.sick ? line(`Statutory Sick Pay<small>${ps.sick} day${ps.sick > 1 ? 's' : ''}</small>`, gbp(ps.ssp)) : ''}
+        ${ps.extra ? line(`Additional pay${ps.extraNote ? `<small>${esc(ps.extraNote)}</small>` : ''}`, gbp(ps.extra)) : ''}
+        ${ps.sick ? line('Unpaid sick', `−${gbp(ps.sickDeduction)}`) : ''}
+        ${line('Total', gbp(ps.gross), 'tot')}
+        <h3>Deductions</h3>
+        ${line('Tax', gbp(ps.tax))}
+        ${line('National Insurance', gbp(ps.ni))}
+        ${set.plan !== 'None' ? line(`Student loan<small>${esc(set.plan)}</small>`, gbp(ps.sl)) : ''}
+        ${line('NEST pension', gbp(ps.pension))}
+        ${line('Total', gbp(ps.deductions), 'tot')}
+        <p class="small muted">Marshway also pays ${gbp(ps.erPension)} into your NEST pension and ${gbp(ps.erNi)} employer NI on top.</p>
+      </div>
+      <h3>Overtime worked in ${esc(monthName(ps.workMonth))}</h3>
+      <p class="small muted">Each week over ${set.weekly} hours, counted in the month the Friday falls in. Holidays, sick days and bank holidays count as ${set.daily} hours so they don't cut your overtime.</p>
+      <div class="weeks">${ps.weeks.map((w) => `<div class="pl"><span>Week from ${esc(L.ukShort(w.monday))}<small>${w.worked} h worked${w.off.length ? ` + ${w.off.map((o) => `${esc(o.why.toLowerCase())} ${esc(L.ukShort(o.date))}`).join(', ')}` : ''}</small></span><b>${w.overtime ? `${w.overtime} h over` : '–'}</b></div>`).join('')}</div>
+      ${ps.trackedOt === 0 && !ps.weeks.some((w) => w.worked) ? `<p class="warnline">The tracker has no hours for ${esc(monthName(ps.workMonth))}. Put in the overtime hours from your timesheet below.</p>` : ''}
+      ${sel <= cur ? `<p class="small muted">Building up for ${esc(monthName(L.nextMonth(cur)))}'s pay: ${nextPs.trackedOt} h overtime so far this month (${gbp(nextPs.otPay)} before tax).</p>` : ''}
+      <h3>Change this month</h3>
+      <div class="two">${inp('m', 'otHours', 'Overtime hours', p.months[sel] && p.months[sel].otHours, `${ps.trackedOt} from tracker`)}${inp('m', 'extra', 'Extra pay £', p.months[sel] && p.months[sel].extra, 'e.g. travel time')}</div>
+      ${inp('m', 'extraNote', 'What the extra pay is for', p.months[sel] && p.months[sel].extraNote, 'Optional', 'text')}
+      <h3>Check against your payslip</h3>
+      ${inp('m', 'actualNet', 'Take-home on your payslip £', p.months[sel] && p.months[sel].actualNet, 'e.g. 2765.68')}
+      ${whyDiff}
+      <details class="paysets"><summary>Pay details</summary>
+        <div class="two">${inp('s', 'salary', 'Salary £ a year', set.salary)}${inp('s', 'rate', 'Hourly rate £', set.rate)}</div>
+        <div class="two">${inp('s', 'weekly', 'Contract hours a week', set.weekly)}${inp('s', 'taxCode', 'Tax code', set.taxCode, '', 'text')}</div>
+        <label>Student loan <select data-pay="s" data-k="plan">${opts(['Plan 2', 'Plan 1', 'Plan 4', 'Plan 5', 'Postgraduate', 'None'], set.plan)}</select></label>
+        <div class="two">${inp('s', 'eePct', 'Your pension %', set.eePct)}${inp('s', 'erPct', 'Marshway pension %', set.erPct)}</div>
+        <p class="small muted">Tax is worked out month by month (your code is 1257L w1m1). Rates are for April 2026 to April 2027.</p>
+        <button class="ghost wide" data-act="paylock">${ic('lock')}Lock now</button>
+      </details>`;
+  }
+  function payInput(el) {
+    const p = payStore(); const sel = payMonthSel || today().slice(0, 7);
+    const k = el.dataset.k; const raw = el.value.trim();
+    const num = ['otHours', 'extra', 'actualNet', 'salary', 'rate', 'weekly', 'eePct', 'erPct'].includes(k);
+    const v = num ? (raw === '' ? undefined : Number(raw.replace(/[£,]/g, ''))) : raw;
+    if (num && v !== undefined && Number.isNaN(v)) return;
+    if (el.dataset.pay === 's') { if (v === undefined || v === '') delete p.set[k]; else p.set[k] = v; }
+    else { p.months[sel] = p.months[sel] || {}; if (v === undefined || v === '') delete p.months[sel][k]; else p.months[sel][k] = v; }
+    paySave(p);
+    const y = $('#sheet .body').scrollTop; openSheet(paySheet()); $('#sheet .body').scrollTop = y;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { payOpenUntil = 0; if ($('#sheet .body') && $('#sheet .body').innerHTML.includes('worked out on this phone only')) closeSheet(); } });
 
   /* ---------- settings / setup ---------- */
   function settingsSheet() {
@@ -720,6 +877,10 @@
     pickjob: (d) => { state.pickJob = d.job; render(); },
     clockin: () => clock('Arrived site'),
     clockout: () => clock('Left site'),
+    finish: () => { if (confirm(`Finish work for today at ${nowHM()}? Anything logged after now won't count.`)) finish(); },
+    setfinish: (d) => openSheet(finSheet(d.date)),
+    savefinish: (d) => { const v = $('#sheet [name=fintime]').value; if (!v) return; closeSheet(); finish(d.date, v); },
+    unfinish: (d) => { if (!d.id) { toast('Still sending the finish time. Try again in a moment.'); return; } S.update('TimeLog', d.id, { removed: 'Yes' }, 'Finish undone'); closeSheet(); toast('Finish time removed. Your hours carry on.'); save(); },
     logday: (d) => { state.logDay = d.date; render(); },
     editev: (d) => openSheet(evSheet(d.id)),
     addev: () => openSheet(evSheet(null)),
@@ -815,6 +976,13 @@
     dsave: () => saveDiary(),
     dshare: (d) => shareDoc(d.id),
     close: closeSheet,
+    pay: () => openPay(),
+    payfaceid: () => payFaceIdSetup(),
+    paypinset: async () => { const v = ($('#sheet [name=paypin]') || {}).value || ''; if (!/^\d{4,}$/.test(v)) { toast('Use at least 4 digits.'); return; } const p = payStore(); p.pinHash = await sha(v); paySave(p); payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); },
+    paypin: async () => { const v = ($('#sheet [name=paypin]') || {}).value || ''; const p = payStore(); if (p.pinHash && p.pinHash === await sha(v)) { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); } else openSheet(payLocked('Wrong passcode.')); },
+    paymonth: (d) => { payMonthSel = d.m; openSheet(paySheet()); },
+    paylock: () => { payOpenUntil = 0; closeSheet(); },
+    leave: (d) => { const p = payStore(); if (d.v) p.leave[d.date] = d.v; else delete p.leave[d.date]; paySave(p); render(); },
   };
 
   document.addEventListener('click', (e) => {
@@ -822,6 +990,7 @@
     const fn = A[el.dataset.act]; if (fn) { e.preventDefault(); fn(el.dataset); }
   });
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+  $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.pay) payInput(e.target); });
   $('#sheet').addEventListener('input', (e) => {
     const ds = e.target.dataset || {};
     if (ds.f && D) { D[ds.f] = e.target.value; saveDraft(); }

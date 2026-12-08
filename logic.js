@@ -32,12 +32,31 @@
     return prefix + String(max + 1).padStart(width, '0');
   }
 
+  // "Finished day" rows: the time you stopped work each day (the last one entered wins).
+  function finishes(timelog) {
+    const out = {};
+    (timelog || []).forEach((r) => { if (r.removed !== 'Yes' && r.event === 'Finished day' && isIso(String(r.date)) && /^\d{2}:\d{2}/.test(String(r.time))) out[d10(r.date)] = { time: t5(r.time), event_id: r.event_id }; });
+    return out;
+  }
+
   // Arrive / leave events from the TimeLog, oldest first, removed ones left out.
-  function events(timelog) {
-    return (timelog || [])
+  // Once you've finished for the day, anything later that day is ignored, and if you
+  // were still logged in somewhere when you finished, you're taken as leaving then.
+  // With all = true the ignored ones come back too, marked ignored, for showing on screen.
+  function events(timelog, all) {
+    const fin = finishes(timelog);
+    const ev = (timelog || [])
       .filter((r) => r.removed !== 'Yes' && (r.event === 'Arrived site' || r.event === 'Left site') && isIso(String(r.date)) && /^\d{2}:\d{2}/.test(String(r.time)))
       .map((r) => ({ ...r, date: d10(r.date), time: t5(r.time), at: `${d10(r.date)}T${t5(r.time)}` }))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    const kept = []; const ignored = [];
+    ev.forEach((e) => { const f = fin[e.date]; if (f && e.time > f.time) ignored.push({ ...e, ignored: true }); else kept.push(e); });
+    Object.keys(fin).forEach((date) => {
+      const day = kept.filter((e) => e.date === date); const last = day[day.length - 1];
+      if (last && last.event === 'Arrived site') kept.push({ event: 'Left site', job_code: last.job_code, date, time: fin[date].time, at: `${date}T${fin[date].time}`, source: 'Finished', finished: true });
+    });
+    const out = all ? kept.concat(ignored) : kept;
+    return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : (a.ignored ? 1 : 0) - (b.ignored ? 1 : 0)));
   }
 
   // Time away from site: a Left followed by an Arrived on the same day, 15 minutes or more.
@@ -65,6 +84,7 @@
     const nowAt = `${today}T${hhmm(nowD)}`;
     const ev = events(timelog);
     const gp = gaps(timelog, gapRows);
+    const fin = finishes(timelog);
     const byDate = new Map();
     ev.forEach((e) => { if (!byDate.has(e.date)) byDate.set(e.date, []); byDate.get(e.date).push(e); });
     const rows = [];
@@ -85,7 +105,7 @@
       const span = Math.max(0, (Date.parse(end) - Date.parse(start)) / 3600000);
       const personal = gp.filter((g) => g.date === date && g.personal).reduce((s, g) => s + g.mins, 0) / 60;
       const unpaid = span >= MIN_DAY_H ? Math.max(UNPAID_H, personal) : personal;
-      rows.push({ date, first_in: start.slice(11, 16), last_out: left, jobs, unpaid_mins: Math.round(unpaid * 60), hours: Math.round(Math.max(0, span - unpaid) * 10) / 10, onsite, missing: noFinalOut });
+      rows.push({ date, first_in: start.slice(11, 16), last_out: left, jobs, unpaid_mins: Math.round(unpaid * 60), hours: Math.round(Math.max(0, span - unpaid) * 10) / 10, onsite, missing: noFinalOut, finished: fin[date] ? fin[date].time : null });
     });
     return rows.sort((a, b) => (a.date < b.date ? 1 : -1));
   }
@@ -96,7 +116,7 @@
     const open = {};
     events(timelog).forEach((e) => {
       const job = e.job_code || '?';
-      if (e.event === 'Arrived site') { if (!open[job]) open[job] = e; }
+      if (e.event === 'Arrived site') { if (!open[job] || open[job].date !== e.date) open[job] = e; } // a day left open doesn't carry into the next
       else if (open[job]) delete open[job];
     });
     const cur = Object.values(open).filter((e) => e.date === today).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
@@ -244,6 +264,87 @@
     return r;
   }
 
-  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi };
+  /* ---------- Pay: what the payslip for a month should say ----------
+     2026/27 rules, checked against Jack's Aug–Nov 2026 payslips (all match to the penny):
+     tax on a Month 1 basis (code 1257L w1m1), taxable pay rounded down to whole pounds;
+     employee NI 8% above £1,048 a month (2% above £4,189); NEST 4% of pay between £520 and
+     £4,189, taken after tax and rounded up to the penny; Plan 2 student loan 9% above £2,448.75, rounded down to pounds.
+     Overtime is the weekly total over 42.5 paid hours, paid at the hourly rate a month in arrears. */
+  const PAY_DEFAULTS = { salary: 40000, rate: 18.10, weekly: 42.5, daily: 8.5, taxCode: '1257L', plan: 'Plan 2', eePct: 4, erPct: 3, sspDay: 24.65 };
+  const PLAN_MONTHLY = { 'Plan 1': [26900 / 12, 0.09], 'Plan 2': [29385 / 12, 0.09], 'Plan 4': [33795 / 12, 0.09], 'Plan 5': [25000 / 12, 0.09], 'Postgraduate': [21000 / 12, 0.06] };
+  const BANK_HOLS = ['2026-01-01', '2026-04-03', '2026-04-06', '2026-05-04', '2026-05-25', '2026-08-31', '2026-12-25', '2026-12-28',
+    '2027-01-01', '2027-03-26', '2027-03-29', '2027-05-03', '2027-05-31', '2027-08-30', '2027-12-27', '2027-12-28'];
+  const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const prevMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; };
+  const nextMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; };
+  const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoDate(d); };
+
+  function taxMonth1(gross, code) {
+    const m = String(code || '1257L').toUpperCase().match(/^(\d+)L/);
+    if (/^BR/.test(String(code).toUpperCase())) return Math.floor(gross) * 0.2;
+    const free = m ? Number(m[1]) * 10 / 12 + 0.83 : 0;
+    const taxable = Math.max(0, Math.floor(gross - free));
+    const basic = Math.floor(37700 / 12); const higher = Math.floor((125140 - 50270) / 12);
+    return r2(Math.min(taxable, basic) * 0.2 + Math.max(0, Math.min(taxable, basic + higher) - basic) * 0.4 + Math.max(0, taxable - basic - higher) * 0.45);
+  }
+  const niMonth = (g) => r2(Math.max(0, Math.min(g, 4189) - 1048) * 0.08 + Math.max(0, g - 4189) * 0.02);
+  const erNiMonth = (g) => r2(Math.max(0, g - 417) * 0.15);
+  function slMonth(g, plan) { const p = PLAN_MONTHLY[plan]; return p ? Math.max(0, Math.floor((g - p[0]) * p[1])) : 0; }
+  const qe = (g) => Math.max(0, Math.min(g, 4189) - 520);
+  const up2 = (n) => Math.ceil(Math.round(n * 1e6) / 1e4) / 100; // NEST rounds contributions up to the next penny
+
+  // Weekly overtime for the weeks whose Friday falls in workMonth.
+  // leave: { 'YYYY-MM-DD': 'Holiday' | 'Sick' } — days off count as a normal day towards the week,
+  // and so do bank holidays you didn't work, so they don't eat into overtime.
+  function overtimeWeeks(dayRows, workMonth, leave, set) {
+    const st = { ...PAY_DEFAULTS, ...(set || {}) };
+    const hrs = {}; (dayRows || []).forEach((d) => { if (d.hours !== null && d.hours !== undefined) hrs[d.date] = (hrs[d.date] || 0) + d.hours; });
+    const lv = leave || {};
+    const [y, m] = workMonth.split('-').map(Number);
+    let mon = mondayOf(new Date(y, m - 1, 1, 12)); const weeks = [];
+    for (;;) {
+      const fri = addDays(mon, 4);
+      if (fri.slice(0, 7) > workMonth) break;
+      if (fri.slice(0, 7) === workMonth) {
+        let worked = 0; let off = 0; const offDays = [];
+        for (let i = 0; i < 7; i += 1) {
+          const d = addDays(mon, i); worked += hrs[d] || 0;
+          const isOff = i < 5 && !hrs[d] && (lv[d] || BANK_HOLS.includes(d));
+          if (isOff) { off += st.daily; offDays.push({ date: d, why: lv[d] || 'Bank holiday' }); }
+        }
+        const total = Math.round((worked + off) * 100) / 100;
+        weeks.push({ monday: mon, worked: Math.round(worked * 10) / 10, off: offDays, total, overtime: Math.round(Math.max(0, total - st.weekly) * 100) / 100 });
+      }
+      mon = addDays(mon, 7);
+    }
+    return weeks;
+  }
+
+  // The payslip for payMonth ('YYYY-MM'). month = that month's own adjustments:
+  // { otHours (override), sick (days), extra (£), extraNote }.
+  function payslip(payMonth, dayRows, leave, set, month) {
+    const st = { ...PAY_DEFAULTS, ...(set || {}) }; const mo = month || {};
+    const workMonth = prevMonth(payMonth);
+    const weeks = overtimeWeeks(dayRows, workMonth, leave, st);
+    const tracked = Math.round(weeks.reduce((a, w) => a + w.overtime, 0) * 100) / 100;
+    const otHours = mo.otHours !== undefined && mo.otHours !== '' && mo.otHours !== null ? Number(mo.otHours) : tracked;
+    const salary = r2(st.salary / 12);
+    const otPay = r2(otHours * st.rate);
+    const sick = Number(mo.sick) || 0;
+    const sickDeduction = r2(sick * st.salary / 260);
+    const ssp = r2(sick * st.sspDay);
+    const extra = r2(Number(mo.extra) || 0);
+    const gross = r2(salary + otPay + ssp + extra - sickDeduction);
+    const tax = taxMonth1(gross, st.taxCode);
+    const ni = niMonth(gross);
+    const sl = slMonth(gross, st.plan);
+    const pension = up2(qe(gross) * st.eePct / 100);
+    const deductions = r2(tax + ni + sl + pension);
+    const lastDay = (() => { const [y, m] = payMonth.split('-').map(Number); return isoDate(new Date(y, m, 0, 12)); })();
+    return { payMonth, workMonth, payDate: lastDay, weeks, trackedOt: tracked, otHours, otOverridden: otHours !== tracked, salary, otPay, rate: st.rate, sick, sickDeduction, ssp, extra, extraNote: mo.extraNote || '',
+      gross, tax, ni, sl, plan: st.plan, pension, deductions, net: r2(gross - deductions), erNi: erNiMonth(gross), erPension: up2(qe(gross) * st.erPct / 100) };
+  }
+
+  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.L = api;
 })(typeof window !== 'undefined' ? window : globalThis);
