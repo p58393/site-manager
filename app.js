@@ -839,9 +839,30 @@
     const whyDiff = diff === null ? '' : Math.abs(diff) < 0.02 ? '<p class="okline">Matches your payslip.</p>'
       : `<p class="warnline">Your payslip is ${gbp(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than this.${ps.sl && Math.abs(diff - ps.sl) < 1 ? ' That\'s the student loan: your payslip isn\'t taking it.' : ' Check the overtime hours and any extra pay above.'}</p>`;
     const inp = (scope, k, label, v, ph, type) => `<label>${label}<input data-pay="${scope}" data-k="${k}" ${type ? `type="${type}"` : 'inputmode="decimal"'} value="${esc(v === undefined || v === null ? '' : v)}" placeholder="${esc(ph || '')}"></label>`;
+    const mtd = L.monthToDate(cur, today(), ds, p.leave, set);
+    const weekLine = (w) => {
+      const left = Math.round((set.weekly - w.total) * 10) / 10;
+      const right = w.overtime ? `${w.overtime} h over · ${gbp(w.otPay)}` : (w.done ? 'no overtime' : `${left} h to go`);
+      return `<div class="pl"><span>Week from ${esc(L.ukShort(w.monday))}${w.done ? '' : ' <em>so far</em>'}<small>${w.total} h of ${set.weekly}${w.off.length ? ` (incl. ${w.off.map((o) => `${esc(o.why.toLowerCase())} ${esc(L.ukShort(o.date))}`).join(', ')})` : ''}</small></span><b>${right}</b></div>`;
+    };
     return `<p class="eyebrow">${ic('lock')} Pay · worked out on this phone only</p>
+      <h2>Earned in ${esc(monthName(cur))} so far</h2>
+      <div class="paybig"><span>Before tax</span><b>${gbp(mtd.gross)}</b><small>About ${gbp(mtd.net)} take-home · up to ${esc(L.uk(mtd.upTo))}</small></div>
+      <div class="mtd">
+        <div><b>${mtd.totalHours} h</b><span>Hours</span></div>
+        <div><b>${mtd.otHours} h</b><span>Overtime</span></div>
+        <div><b>${gbp(mtd.otPay)}</b><span>Overtime pay</span></div>
+      </div>
+      <div class="payslip">
+        ${line(`Basic pay<small>${mtd.workdays} working day${mtd.workdays === 1 ? '' : 's'} × ${gbp(mtd.dayRate)}${mtd.sick ? `, ${mtd.sick} sick on SSP` : ''} · paid ${esc(L.uk(mtd.basicPaid))}</small>`, gbp(mtd.basic))}
+        ${line(`Overtime<small>${mtd.otHours} h × ${gbp(mtd.rate)} · paid ${esc(L.uk(mtd.otPaid))}</small>`, gbp(mtd.otPay))}
+        ${line('Earned so far', gbp(mtd.gross), 'tot')}
+      </div>
+      <div class="weeks">${mtd.weeks.map(weekLine).join('')}</div>
+      <p class="small muted">Hours: ${mtd.worked} h worked${mtd.offHours ? ` + ${mtd.offHours} h holiday, sick or bank holiday` : ''}. Overtime is each week's hours over ${set.weekly}, counted in the month that week's Friday falls in. Take-home is an estimate until the month ends.</p>
+      <h2 class="mt">Payslips</h2>
       <div class="seg mini months">${months.map((m) => `<button class="${m === sel ? 'on' : ''}" data-act="paymonth" data-m="${m}">${esc(monthShort(m))}</button>`).join('')}</div>
-      <h2>Payslip for ${esc(monthName(sel))}</h2>
+      <h3>Payslip for ${esc(monthName(sel))}</h3>
       <div class="paybig"><span>Take-home</span><b>${gbp(ps.net)}</b><small>Paid ${esc(L.uk(ps.payDate))}${sel > cur ? ' · so far, from the hours logged' : ''}</small></div>
       <div class="payslip">
         <h3>Additions</h3>

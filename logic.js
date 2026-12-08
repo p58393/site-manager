@@ -345,6 +345,40 @@
       gross, tax, ni, sl, plan: st.plan, pension, deductions, net: r2(gross - deductions), erNi: erNiMonth(gross), erPension: up2(qe(gross) * st.erPct / 100) };
   }
 
-  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
+  // Running total for the month so far: hours, overtime and money earned up to and including upTo (YYYY-MM-DD).
+  // Basic pay builds up a day's pay (salary / 260) for every weekday; overtime is each week's hours over
+  // the contract, counted in the month the Friday falls in, with the current week counted as it stands.
+  function monthToDate(ym, upTo, dayRows, leave, set) {
+    const st = { ...PAY_DEFAULTS, ...(set || {}) }; const lv = leave || {};
+    const hrs = {}; (dayRows || []).forEach((d) => { if (d.hours !== null && d.hours !== undefined) hrs[d.date] = (hrs[d.date] || 0) + d.hours; });
+    const first = `${ym}-01`; const dayRate = r2(st.salary / 260);
+    let workdays = 0; let sick = 0; let worked = 0; let offHours = 0; const days = [];
+    for (let d = first; d.slice(0, 7) === ym && d <= upTo; d = addDays(d, 1)) {
+      const dow = new Date(`${d}T12:00:00`).getDay(); const wk = dow >= 1 && dow <= 5;
+      const h = hrs[d] || 0; worked += h;
+      if (wk) { workdays += 1; if (lv[d] === 'Sick' && !h) sick += 1; }
+      const why = wk && !h ? (lv[d] || (BANK_HOLS.includes(d) ? 'Bank holiday' : '')) : '';
+      if (why) offHours += st.daily;
+      if (h || why) days.push({ date: d, hours: Math.round(h * 100) / 100, off: why });
+    }
+    // weeks with their Friday in this month, counted up to today
+    const weeks = overtimeWeeks((dayRows || []).filter((r) => r.date <= upTo), ym, leave, st)
+      .filter((w) => w.monday <= upTo)
+      .map((w) => ({ ...w, done: addDays(w.monday, 6) <= upTo, otPay: r2(w.overtime * st.rate) }));
+    const otHours = Math.round(weeks.reduce((a, w) => a + w.overtime, 0) * 100) / 100;
+    const basic = r2(workdays * dayRate - sick * dayRate + sick * st.sspDay);
+    const otPay = r2(otHours * st.rate);
+    const gross = r2(basic + otPay);
+    // take-home: deductions worked out as if these were a whole month's pay (salary + this overtime), then shared pro rata
+    const full = r2(st.salary / 12 + otPay);
+    const fullDed = taxMonth1(full, st.taxCode) + niMonth(full) + slMonth(full, st.plan) + up2(qe(full) * st.eePct / 100);
+    const net = r2(gross - (full ? fullDed * gross / full : 0));
+    const lastDay = (() => { const [y, m] = ym.split('-').map(Number); return isoDate(new Date(y, m, 0, 12)); })();
+    const nm = nextMonth(ym); const nmLast = (() => { const [y, m] = nm.split('-').map(Number); return isoDate(new Date(y, m, 0, 12)); })();
+    return { ym, upTo, workdays, sick, dayRate, worked: Math.round(worked * 100) / 100, offHours, totalHours: Math.round((worked + offHours) * 100) / 100,
+      otHours, rate: st.rate, basic, otPay, gross, net, weeks, days, basicPaid: lastDay, otPaid: nmLast };
+  }
+
+  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, monthToDate, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.L = api;
 })(typeof window !== 'undefined' ? window : globalThis);
