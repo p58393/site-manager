@@ -24,6 +24,7 @@
     stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
     file: '<path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18"/>',
     tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.3"/>',
     lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
     sync: '<path d="M19 12a7 7 0 0 1-12.2 4.7M5 12a7 7 0 0 1 12.2-4.7"/><path d="M17.5 3.5v4h-4M6.5 20.5v-4h4"/>',
   };
@@ -409,7 +410,7 @@
   async function rMakeDoc(r) { const t = rTplCached(); if (!t) return null; return DOCX.fillRfi(b64ToBytes(t), rDocData(r)); }
   async function rQueueDoc(r) {
     const blob = await rMakeDoc(r); if (!blob) return false;
-    S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: rDocName(r), mime: blob.type, base64: await blobToB64(blob), record_id: r.rfi_id, file_type: 'RFI sent', job_code: 'CH',
+    await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: rDocName(r), mime: blob.type, base64: await blobToB64(blob), record_id: r.rfi_id, file_type: 'RFI sent', job_code: 'CH',
       email: true, subject: `${r.rfi_id} ${r.subject || ''}`.trim(), note: `${r.rfi_id}, ${r.priority === 'Urgent' ? 'urgent, ' : ''}answer needed by ${ruk(r.due)}. Addressed to ${r.sent_to}.` }, `Word copy of ${r.rfi_id}`);
     return true;
   }
@@ -497,6 +498,7 @@
     { k: 'safety', t: 'Accidents, incidents and safety', q: 'Any accidents, near misses or safety issues?', hint: ['Injuries, near misses, damage', 'Unsafe acts or conditions found', 'Toolbox talks, inspections, permits'] },
     { k: 'deliveries', t: 'Deliveries', q: 'What was delivered today?', hint: ['Supplier and what came', 'Roughly what time', 'Anything short, damaged or rejected'] },
     { k: 'other', t: 'Anything else', q: 'Anything else worth recording?', hint: ['Scaffold inspections, skip swaps', 'Instructions from the client or architect', 'Neighbours, complaints, services found'] },
+    { k: 'photos', t: 'Photos', q: 'Any photos from today?', hint: ['Progress in each area', 'Anything wrong or not to drawing', 'Deliveries, damage, weather'] },
     { k: 'review', t: 'Check and save' },
   ];
   const WMO = { 0: 'Clear', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm with hail', 99: 'Thunderstorm with hail' };
@@ -555,6 +557,7 @@
       case 'safety': return D.safety_ok || has(D.safety);
       case 'deliveries': return has(D.deliveries);
       case 'other': return has(D.other);
+      case 'photos': return !!D.done.photos || (D._pc || 0) > 0;
       default: return true;
     }
   }
@@ -591,6 +594,10 @@
         <label>Detail</label>${talk('safety', 'Anything that happened, inspections done, toolbox talks', 4)}`;
       case 'deliveries': return `${talk('deliveries', 'e.g. Travis Perkins, 10am, blocks and sand, all correct', 4)}${none('deliveries', 'No deliveries')}`;
       case 'other': return `${talk('other', 'Anything else for the record', 4)}${none('other', 'Nothing else')}`;
+      case 'photos': return `${photoPicker(D.date, 'Take or add photos')}
+        <p class="small muted">They go on a Site Photos page at the end of the Word copy, and into Drive as separate pictures. Add a few words under each so you know what it shows.</p>
+        <div id="photoGrid" data-date="${esc(D.date)}"></div>
+        <button class="ghost wide" data-act="dmark" data-k="photos">No photos today</button>`;
       default: return review();
     }
   }
@@ -603,6 +610,7 @@
       case 'plant': { const on = D.plant.filter((p) => p.on); return on.length ? on.map((p) => p.item).join(', ') : 'None'; }
       case 'programme': return [D.programme_status, D.programme].filter(has).join('. ');
       case 'safety': return [D.safety_ok ? 'No accidents or incidents' : '', Number(D.near_misses) ? `${D.near_misses} near miss` : '', D.safety].filter(has).join('. ');
+      case 'photos': return D._pc ? `${D._pc} photo${D._pc > 1 ? 's' : ''}` : 'No photos';
       default: return D[k] || '';
     }
   }
@@ -632,6 +640,34 @@
   }
   const goStep = (i) => { dstep = Math.max(0, Math.min(DSTEPS.length - 1, i)); D._step = dstep; saveDraft(); openSheet(wizard()); };
 
+  /* ---------- photos for a day's diary (kept on the phone in IndexedDB until the diary goes) ---------- */
+  const photoPicker = (date, label) => `<label class="big in photopick">${ic('camera')}${esc(label)}<input type="file" accept="image/*" multiple data-photo-date="${esc(date)}" hidden></label>`;
+  let photoUrls = [];
+  async function fillPhotoGrid() {
+    const g = $('#photoGrid'); if (!g || !window.PH) return;
+    const date = g.dataset.date; let list = [];
+    try { list = await PH.list(date); } catch (e) { g.innerHTML = '<p class="warnline">This phone won\'t store photos for the app. Check it isn\'t in private browsing.</p>'; return; }
+    photoUrls.forEach((u) => URL.revokeObjectURL(u)); photoUrls = [];
+    if (D && D.date === date) { D._pc = list.length; saveDraft(); }
+    g.innerHTML = list.length ? `<div class="photos">${list.map((p, i) => { const u = URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' })); photoUrls.push(u);
+      return `<div class="photo"><img src="${u}" alt="Photo ${i + 1}"><div class="pmeta"><span>${i + 1}${p.at ? ` · ${esc(p.at)}` : ''}</span>
+        <button class="iconbtn sm" data-act="phrem" data-id="${esc(p.id)}" aria-label="Remove photo">${ic('close')}</button></div>
+        <input data-pc="${esc(p.id)}" value="${esc(p.caption)}" placeholder="What it shows, e.g. Kitchen steel in"></div>`; }).join('')}</div>` : '';
+  }
+  async function addPhotos(input) {
+    const date = input.dataset.photoDate; const files = Array.from(input.files || []); input.value = '';
+    if (!files.length) return;
+    toast(`Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
+    let n = 0;
+    for (const f of files) { try { await PH.add(date, f); n += 1; } catch (e) { /* not a picture the phone can read */ } }
+    toast(n ? `${n} photo${n > 1 ? 's' : ''} added to the diary for ${L.uk(date)}.` : 'Couldn\'t read that picture.');
+    if ($('#photoGrid')) fillPhotoGrid(); else render();
+  }
+  async function photosFor(date) {
+    if (!window.PH) return [];
+    try { return (await PH.list(date)).map((p) => ({ bytes: new Uint8Array(p.buf), w: p.w, h: p.h, caption: p.caption, at: p.at })); } catch (e) { return []; }
+  }
+
   function docData(d) {
     const prog = [d.programme_status, d.programme].filter(has).join('. ');
     const safety = [d.safety_ok ? 'No accidents or incidents' : '', Number(d.near_misses) ? `${d.near_misses} near miss${Number(d.near_misses) > 1 ? 'es' : ''}` : '', d.safety].filter(has).join('. ');
@@ -649,10 +685,17 @@
   const docName = (date) => `CH Site Diary ${date.slice(8, 10)}-${date.slice(5, 7)}-${date.slice(0, 4)}.docx`;
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const monthFolder = (date) => `${date.slice(0, 7)} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
-  async function makeDoc(d) { const t = tplCached(); if (!t) return null; return DOCX.fillDiary(b64ToBytes(t), docData(d)); }
+  async function makeDoc(d) { const t = tplCached(); if (!t) return null; return DOCX.fillDiary(b64ToBytes(t), { ...docData(d), photos: await photosFor(d.date) }); }
+  const bytesToB64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
   async function queueDoc(d) {
     const blob = await makeDoc(d); if (!blob) return false;
-    S.queueCall({ action: 'saveFile', name: docName(d.date), subfolder: monthFolder(d.date), mime: blob.type, base64: await blobToB64(blob), record_id: d.id, file_type: 'Diary sheet', job_code: 'CH',
+    const pics = await photosFor(d.date); const dmy0 = `${d.date.slice(8, 10)}-${d.date.slice(5, 7)}-${d.date.slice(0, 4)}`;
+    for (let i = 0; i < pics.length; i += 1) {
+      const p = pics[i];
+      await S.queueCall({ action: 'saveFile', name: `CH ${dmy0} photo ${String(i + 1).padStart(2, '0')}${p.caption ? ` ${p.caption.replace(/[^A-Za-z0-9 .\-_]/g, '').trim().slice(0, 40)}` : ''}.jpg`,
+        subfolder: `${monthFolder(d.date)}/Photos ${dmy0}`, mime: 'image/jpeg', base64: bytesToB64(p.bytes) }, `Photo ${i + 1} for ${L.uk(d.date)}`);
+    }
+    await S.queueCall({ action: 'saveFile', name: docName(d.date), subfolder: monthFolder(d.date), mime: blob.type, base64: await blobToB64(blob), record_id: d.id, file_type: 'Diary sheet', job_code: 'CH',
       email: true, subject: `Site diary ${L.uk(d.date)}, Chase House`, note: `Daily site diary for ${dayName(d.date)} ${L.uk(d.date)}.` }, `Diary document for ${L.uk(d.date)}`);
     return true;
   }
@@ -675,6 +718,7 @@
   async function catchUpDocs() { // diaries saved before the template reached this phone
     const need = T('Diary').filter((r) => r.status === 'Needs Word copy' && !r._pending);
     ensureRfiTemplate();
+    if (window.PH) PH.prune(30, T('Diary').filter((r) => !r._pending).map((r) => L.d10(r.date))).catch(() => {});
     const haveTpl = await ensureTemplate(); // fetched once while there's signal, so diaries can be made offline later
     if (!need.length || !haveTpl) return;
     for (const r of need) { const d = rowToDraft(r); d.labour = d.labour.filter((p) => p.on); d.plant = d.plant.filter((p) => p.on); if (await queueDoc(d)) S.update('Diary', r.diary_id, { status: 'Saved' }, 'Word copy made'); }
@@ -692,7 +736,8 @@
     const rows = T('Diary').sort((a, b) => (L.d10(a.date) < L.d10(b.date) ? 1 : -1));
     const t = today(); const has0 = rows.find((d) => L.d10(d.date) === t && d.job_code === 'CH');
     let draft = null; try { draft = localStorage.getItem(dkey(t)); } catch (e) { draft = null; }
-    return `${has0 ? '' : `<button class="card cta" data-act="dstart" data-date="${t}">${ic('mic')}<span><b>${draft ? 'Carry on with today\'s diary' : 'Start today\'s diary'}</b><small>It asks you each section in turn. Just talk.</small></span>${ic('chev', 'dim')}</button>`}
+    return `<section class="card photoadd">${photoPicker(t, 'Add photos to today\'s diary')}<p class="small muted center" id="photoCount" data-date="${t}"></p></section>
+      ${has0 ? '' : `<button class="card cta" data-act="dstart" data-date="${t}">${ic('mic')}<span><b>${draft ? 'Carry on with today\'s diary' : 'Start today\'s diary'}</b><small>It asks you each section in turn. Just talk.</small></span>${ic('chev', 'dim')}</button>`}
       <section class="card list">${rows.map((d) => `<button class="item" data-act="diary" data-id="${esc(d.diary_id)}">
         <span class="main"><b>${esc(dayName(L.d10(d.date)))} ${esc(dmy(d.date))}</b>
         <small>${[d.labour !== '' && d.labour !== undefined ? `${esc(d.labour)} on site` : '', d.weather_am ? esc(d.weather_am) : '', d._pending ? 'not sent yet' : ''].filter(Boolean).join(' · ')}</small>
@@ -709,6 +754,7 @@
       ${f('Labour', d.labour.filter((p) => p.on).map((p) => `${p.name}${p.trade ? ` (${p.trade})` : ''}`).join(', '))}${f('Visitors', d.visitors.map((v) => `${v.name}${v.company ? `, ${v.company}` : ''}`).join('; '))}
       ${f('Plant', d.plant.filter((p) => p.on).map((p) => p.item).join(', '))}${f('Work in progress', d.wip || r.notes)}${f('Programme', d.programme)}${f('Safety', d.safety)}${f('Deliveries', d.deliveries)}${f('Other', d.other)}</dl>
       <h3>Files</h3>${fileLinks(r.diary_id)}
+      <p class="small muted">Photos for this day are on the Site Photos page of the Word copy, and in the Photos folder for the day in Drive.</p>
       <button class="big in" data-act="dshare" data-id="${esc(r.diary_id)}">Share the Word copy</button>
       <button class="ghost wide" data-act="dstart" data-date="${esc(d.date)}">${ic('hand')}Change this diary</button>`;
   }
@@ -728,14 +774,30 @@
   const hasFaceId = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
   async function sha(t) { return b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`site-manager:${t}`))); }
 
-  function openPay() {
+  let payReq = null; // the Face ID request in progress, so a stuck one can be cancelled
+  function faceIdGet(anyKey) {
+    if (payReq) { try { payReq.abort(); } catch (e) {} }
+    payReq = new AbortController();
+    const p = payStore();
+    const pk = { challenge: rnd(32), userVerification: 'required', timeout: 60000 };
+    if (!anyKey) pk.allowCredentials = [{ type: 'public-key', id: unb64u(p.cred) }];
+    return navigator.credentials.get({ publicKey: pk, signal: payReq.signal }).finally(() => { payReq = null; });
+  }
+  const faceIdWhy = (err) => {
+    const n = (err && err.name) || '';
+    if (n === 'NotAllowedError') return 'Face ID was cancelled or the phone blocked it. Tap Try again.';
+    if (n === 'AbortError') return 'Face ID was interrupted. Tap Try again.';
+    if (n === 'InvalidStateError' || n === 'SecurityError') return 'The phone has lost the Face ID key for Pay. Use "Set up Face ID again".';
+    return `Face ID didn't go through${n ? ` (${n})` : ''}. Tap Try again.`;
+  };
+  function payUnlocked() { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); }
+  function openPay(d) {
     const p = payStore();
     if (Date.now() < payOpenUntil) { openSheet(paySheet()); return; }
     if (p.cred && hasFaceId()) {
       // straight from the tap, so iPhone shows Face ID without asking twice
-      navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id: unb64u(p.cred) }], userVerification: 'required', timeout: 60000 } })
-        .then(() => { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); })
-        .catch(() => openSheet(payLocked('Face ID didn\'t go through.')));
+      const anyKey = !!(d && d.any);
+      faceIdGet(anyKey).then(payUnlocked).catch((err) => { p.fails = (p.fails || 0) + 1; paySave(p); openSheet(payLocked(faceIdWhy(err), true)); });
       return;
     }
     openSheet(p.pinHash ? payLocked('') : paySetup());
@@ -747,19 +809,20 @@
       <label>${hasFaceId() ? 'Or use a passcode instead' : 'Choose a passcode'} <input type="password" inputmode="numeric" name="paypin" placeholder="At least 4 digits" autocomplete="off"></label>
       <button class="ghost wide" data-act="paypinset">Use this passcode</button>`;
   }
-  function payLocked(msg) {
+  function payLocked(msg, failed) {
     const p = payStore();
     return `<p class="eyebrow">${ic('lock')} Pay</p><h2>Pay is locked</h2>${msg ? `<p class="warnline">${esc(msg)}</p>` : ''}
-      ${p.cred && hasFaceId() ? '<button class="big in" data-act="pay">Unlock with Face ID</button>' : ''}
-      ${p.pinHash ? `<label>Passcode <input type="password" inputmode="numeric" name="paypin" autocomplete="off"></label><button class="${p.cred ? 'ghost wide' : 'big in'}" data-act="paypin">Unlock</button>` : ''}`;
+      ${p.cred && hasFaceId() ? `<button class="big in" data-act="pay"${failed ? ' data-any="1"' : ''}>${failed ? 'Try Face ID again' : 'Unlock with Face ID'}</button>` : ''}
+      ${p.pinHash ? `<label>Passcode <input type="password" inputmode="numeric" name="paypin" autocomplete="off"></label><button class="${p.cred ? 'ghost wide' : 'big in'}" data-act="paypin">Unlock</button>` : ''}
+      ${failed && hasFaceId() ? '<p class="small muted">Still not working? Setting it up again asks for Face ID (or your iPhone passcode) and replaces the old key. Your pay figures stay as they are.</p><button class="ghost wide" data-act="payfaceid">Set up Face ID again</button>' : ''}`;
   }
   function payFaceIdSetup() {
     const p = payStore();
     navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Site Manager' }, user: { id: rnd(16), name: 'Jack', displayName: 'Jack Pinder' },
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], timeout: 60000,
       authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' } } })
-      .then((c) => { p.cred = b64u(c.rawId); paySave(p); payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); toast('Face ID is on for Pay.'); })
-      .catch(() => toast('Face ID wasn\'t set up. You can use a passcode instead.'));
+      .then((c) => { const q = payStore(); q.cred = b64u(c.rawId); q.fails = 0; paySave(q); payUnlocked(); toast('Face ID is on for Pay.'); })
+      .catch((err) => toast(`Face ID wasn't set up${err && err.name ? ` (${err.name})` : ''}. Try again or use a passcode.`));
   }
 
   function paySheet() {
@@ -829,7 +892,7 @@
     paySave(p);
     const y = $('#sheet .body').scrollTop; openSheet(paySheet()); $('#sheet .body').scrollTop = y;
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { payOpenUntil = 0; if ($('#sheet .body') && $('#sheet .body').innerHTML.includes('worked out on this phone only')) closeSheet(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { payOpenUntil = 0; if (payReq) { try { payReq.abort(); } catch (e) {} } if ($('#sheet .body') && $('#sheet .body').innerHTML.includes('worked out on this phone only')) closeSheet(); } });
 
   /* ---------- settings / setup ---------- */
   function settingsSheet() {
@@ -860,8 +923,14 @@
     $('#main').innerHTML = first ? '<p class="muted center pad">Loading your Database</p>' : SCREENS[state.tab]();
     document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
     const pick = $('#logPick'); if (pick) pick.onchange = () => { state.logDay = pick.value || today(); render(); };
+    updatePhotoCount();
   }
-  function openSheet(html) { $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; }
+  function openSheet(html) { $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; if ($('#photoGrid')) fillPhotoGrid(); }
+  async function updatePhotoCount() {
+    const el = $('#photoCount'); if (!el || !window.PH) return;
+    let n = 0; try { n = await PH.count(el.dataset.date); } catch (e) { return; }
+    el.textContent = n ? `${n} photo${n > 1 ? 's' : ''} waiting for today's diary` : 'Snap them as you go. They go in when you do the diary.';
+  }
   function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
   const form = () => { const o = {}; document.querySelectorAll('#sheet [name]').forEach((el) => { o[el.name] = el.value.trim(); }); return o; };
   const changed = (row, f) => { const c = {}; Object.keys(f).forEach((k) => { const cur = L.isIso(String(row[k])) ? L.d10(row[k]) : String(row[k] === undefined || row[k] === null ? '' : row[k]); if (cur !== f[k]) c[k] = f[k]; }); return c; };
@@ -962,6 +1031,7 @@
     dgo: (d) => goStep(Number(d.i)),
     dset: (d) => { D[d.f] = D[d.f] === d.v ? '' : d.v; saveDraft(); openSheet(wizard()); },
     dnone: (d) => { D[d.f] = d.v; goStep(dstep + 1); },
+    phrem: async (d) => { if (!confirm('Remove this photo from the diary?')) return; await PH.remove(d.id); fillPhotoGrid(); },
     dmark: (d) => { D.done[d.k] = 1; if (d.k === 'visitors') D.visitors = D.visitors.filter(Boolean); goStep(dstep + 1); },
     dsafe: () => { D.safety_ok = !D.safety_ok; saveDraft(); openSheet(wizard()); },
     dtoggle: (d) => { const p = D[d.list][Number(d.i)]; p.on = !p.on; saveDraft(); openSheet(wizard()); },
@@ -976,7 +1046,7 @@
     dsave: () => saveDiary(),
     dshare: (d) => shareDoc(d.id),
     close: closeSheet,
-    pay: () => openPay(),
+    pay: (d) => openPay(d),
     payfaceid: () => payFaceIdSetup(),
     paypinset: async () => { const v = ($('#sheet [name=paypin]') || {}).value || ''; if (!/^\d{4,}$/.test(v)) { toast('Use at least 4 digits.'); return; } const p = payStore(); p.pinHash = await sha(v); paySave(p); payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); },
     paypin: async () => { const v = ($('#sheet [name=paypin]') || {}).value || ''; const p = payStore(); if (p.pinHash && p.pinHash === await sha(v)) { payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); } else openSheet(payLocked('Wrong passcode.')); },
@@ -990,6 +1060,8 @@
     const fn = A[el.dataset.act]; if (fn) { e.preventDefault(); fn(el.dataset); }
   });
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+  document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[type=file][data-photo-date]')) addPhotos(e.target); });
+  $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.pc) PH.update(e.target.dataset.pc, { caption: e.target.value.trim() }); });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.pay) payInput(e.target); });
   $('#sheet').addEventListener('input', (e) => {
     const ds = e.target.dataset || {};

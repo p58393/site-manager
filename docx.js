@@ -109,8 +109,52 @@
     const sign = kids(tables[9], 'tr')[1]; if (sign) { const c = kids(sign, 'tc'); if (c[0]) setCell(doc, c[0], d.completed_by); if (c[1]) setCell(doc, c[1], d.signed); }
     let xml = new XMLSerializer().serializeToString(doc);
     if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
+    if (d.photos && d.photos.length) xml = addPhotos(files, xml, d.photos, d.date_uk);
     f.data = enc.encode(xml);
     return zip(files);
+  }
+
+  /* ---------- site photos: a page after the diary, two pictures a row, each with its caption ---------- */
+  const xesc = (v) => String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const EMU = 914400; // per inch
+  function picXml(rid, n, w, h, name) {
+    // fit inside 3.0in wide x 3.4in tall, keeping the shape
+    const maxW = 3.0 * EMU; const maxH = 3.4 * EMU;
+    let cx = maxW; let cy = Math.round(maxW * (h / w));
+    if (cy > maxH) { cy = maxH; cx = Math.round(maxH * (w / h)); }
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9000 + n}" name="${xesc(name)}"/>`
+      + '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+      + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+      + `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9000 + n}" name="${xesc(name)}"/><pic:cNvPicPr/></pic:nvPicPr>`
+      + `<pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+      + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`
+      + '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  }
+  const run = (text, sz, bold) => `<w:r><w:rPr>${bold ? '<w:b/>' : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xesc(text)}</w:t></w:r>`;
+  function addPhotos(files, xml, photos, dateUk) {
+    const rels = files.find((x) => x.name === 'word/_rels/document.xml.rels');
+    const types = files.find((x) => x.name === '[Content_Types].xml');
+    let relXml = dec.decode(rels.data); let typeXml = dec.decode(types.data);
+    if (!/Extension="jpeg"/i.test(typeXml)) typeXml = typeXml.replace('<Default ', '<Default Extension="jpeg" ContentType="image/jpeg"/><Default ');
+    const cells = photos.map((ph, i) => {
+      const n = i + 1; const rid = `rIdSitePhoto${n}`; const target = `media/sitephoto${n}.jpeg`;
+      files.push({ name: `word/${target}`, data: ph.bytes });
+      relXml = relXml.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${target}"/></Relationships>`);
+      const cap = `${n}.${ph.at ? ` ${ph.at}` : ''}${ph.caption ? ` – ${ph.caption}` : ''}`;
+      return '<w:tc><w:tcPr><w:tcW w:w="4513" w:type="dxa"/></w:tcPr>'
+        + `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="40"/></w:pPr>${picXml(rid, n, ph.w || 4, ph.h || 3, `Site photo ${n}`)}</w:p>`
+        + `<w:p><w:pPr><w:spacing w:after="160"/></w:pPr>${run(cap, 18)}</w:p></w:tc>`;
+    });
+    const empty = '<w:tc><w:tcPr><w:tcW w:w="4513" w:type="dxa"/></w:tcPr><w:p/></w:tc>';
+    let rows = '';
+    for (let i = 0; i < cells.length; i += 2) rows += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells[i]}${cells[i + 1] || empty}</w:tr>`;
+    const none = '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/>';
+    const block = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+      + `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr>${run(`Site Photos – ${dateUk || ''}`, 28, true)}</w:p>`
+      + `<w:tbl><w:tblPr><w:tblW w:w="9026" w:type="dxa"/><w:tblBorders>${none}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4513"/><w:gridCol w:w="4513"/></w:tblGrid>${rows}</w:tbl><w:p/>`;
+    const at = xml.lastIndexOf('<w:sectPr');
+    rels.data = enc.encode(relXml); types.data = enc.encode(typeXml);
+    return xml.slice(0, at) + block + xml.slice(at);
   }
 
   /* ---------- RFI form (Chase House template) ---------- */

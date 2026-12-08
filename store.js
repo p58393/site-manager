@@ -50,8 +50,11 @@
       return o.row[key] || o.tempId;
     },
     // any other Database call (e.g. saving a file to Drive), sent in order with everything else
-    queueCall(body, reason) {
-      const box = this.outbox(); box.push({ qid: this.tempId(), action: 'call', table: body.action, body, reason: reason || '' }); put(K.outbox, box);
+    // Big bodies (Word copies with photos, photo files) wait in IndexedDB, not localStorage, which only holds about 5 MB.
+    async queueCall(body, reason) {
+      const qid = this.tempId(); const big = JSON.stringify(body).length > 200000 && root.PH;
+      if (big) await root.PH.putBlob(qid, body);
+      const box = this.outbox(); box.push(big ? { qid, action: 'call', table: body.action, bodyRef: qid, reason: reason || '' } : { qid, action: 'call', table: body.action, body, reason: reason || '' }); put(K.outbox, box);
     },
     update(table, id, changes, reason) {
       const box = this.outbox();
@@ -101,7 +104,10 @@
             if (o.tempId) idMap[o.tempId] = r.id;
             (fresh[o.table] = fresh[o.table] || []).push({ ...o.row, [key || 'id']: r.id });
           } else if (o.action === 'call') {
-            await this.call(o.body);
+            const body = o.bodyRef ? await root.PH.getBlob(o.bodyRef) : o.body;
+            if (!body) { const e = new Error('the file waiting to send was lost from this phone'); e.server = true; throw e; }
+            await this.call(body);
+            if (o.bodyRef) await root.PH.delBlob(o.bodyRef);
           } else {
             const id = idMap[o.id] || o.id;
             await this.call({ action: 'update', table: o.table, id, changes: o.changes, reason: o.reason });

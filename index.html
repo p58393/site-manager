@@ -196,6 +196,15 @@ a.file b{font-weight:650;margin-right:6px}
 .pl.tot{border-bottom:none;border-top:1.5px solid var(--ink);margin-top:2px}.pl.tot span,.pl.tot b{font-weight:750}
 .paysets{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}.paysets summary{font-weight:650;cursor:pointer}
 .leave{display:flex;align-items:center;gap:10px;margin:8px 0}.leave .seg{flex:1}
+
+/* photos */
+.photopick input{display:none!important}.photopick{display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}.photopick .ic{width:20px;height:20px}
+.photoadd{padding:12px}.photoadd p{margin:8px 0 0}
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.photo{background:var(--soft);border-radius:12px;overflow:hidden;display:grid}
+.photo img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
+.pmeta{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 0 10px;font-size:12.5px;color:var(--mute)}
+.photo input{margin:4px 6px 6px;width:auto;font-size:14px;padding:8px 9px;background:var(--card)}
 </style>
 </head>
 <body>
@@ -212,6 +221,7 @@ a.file b{font-weight:650;margin-right:6px}
 <div id="toast"></div>
 <script src="logic.js"></script>
 <script src="docx.js"></script>
+<script src="photos.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>
