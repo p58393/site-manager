@@ -1,6 +1,6 @@
 /* Keeps the app itself on the phone so it opens with no signal. Your data is kept separately by the app. */
-const CACHE = 'site-manager-v16';
-const SHELL = ['./', 'index.html', 'logic.js', 'docx.js', 'xlsx.js', 'photos.js', 'store.js', 'app.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'site-manager-v17';
+const SHELL = ['./', 'index.html', 'logic.js', 'docx.js', 'xlsx.js', 'photos.js', 'store.js', 'app.js', 'manifest.json', 'manrope.woff2', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

@@ -5,7 +5,7 @@
   const esc = (v) => String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => L.isoDate(new Date());
   const nowHM = () => L.hhmm(new Date());
-  const state = { tab: 'today', rfiSeg: 'out', ncrSeg: 'open', syncing: false, msg: '', logDay: null, pickJob: 'CH' };
+  const state = { tab: 'today', rfiSeg: 'out', ncrSeg: 'open', syncing: false, msg: '', logDay: null, pickJob: 'CH', clk: null };
 
   /* ---------- icons: drawn here, 24px grid, stroke follows text colour ---------- */
   const P = {
@@ -60,12 +60,26 @@
     if (navigator.onLine && !catchUpDocs.running) { catchUpDocs.running = true; try { await catchUpDocs(); await loadUpdates(); } finally { catchUpDocs.running = false; } }
   }
   const save = () => { render(); sync(true); };
+  const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
+  let saving = null; // the save button that's working, if there is one
   function renderBar() {
     const v = V(); const el = $('#bar'); if (!el) return;
     const kind = state.syncing ? 'busy' : (!navigator.onLine ? 'off' : (v.pending ? 'wait' : 'ok'));
-    const txt = state.syncing ? 'Syncing' : !navigator.onLine ? `Offline${v.pending ? ` · ${v.pending} to send` : ''}` : v.pending ? `${v.pending} to send` : ago(v.fetchedAt);
-    el.innerHTML = `<button class="sync ${kind}" data-act="sync"><i></i>${esc(txt)}</button><button class="iconbtn" data-act="settings" aria-label="Settings">${ic('settings')}</button>`;
+    const news = !navigator.onLine ? `Offline${v.pending ? ` · ${v.pending} to send` : ''}` : v.pending && !state.syncing ? `${v.pending} to send` : '';
+    if (!$('.sync', el)) {
+      el.innerHTML = `<button class="iconbtn sync" data-act="sync">${ic('sync')}<i></i></button><button class="iconbtn" data-act="tab" data-tab="log" aria-label="Hours and pay">${ic('hours')}</button><button class="iconbtn" data-act="settings" aria-label="Settings">${ic('settings')}</button>`;
+      $('.sync', el).addEventListener('animationiteration', (e) => { if (!state.syncing) e.currentTarget.classList.remove('turn'); }); // finish the turn, don't snap back
+    }
+    const b = $('.sync', el); ['busy', 'off', 'wait', 'ok'].forEach((k) => b.classList.toggle(k, k === kind));
+    if (state.syncing) b.classList.add('turn'); else if (calm() || document.hidden) b.classList.remove('turn');
+    b.setAttribute('aria-label', `Sync now. ${state.syncing ? 'Syncing' : news || ago(v.fetchedAt)}`);
+    $('[data-tab=log]', el).classList.toggle('on', state.tab === 'log');
+    // The line under the title only speaks up when something hasn't gone yet
+    const st = L.onSite(T('TimeLog'));
+    $('#sub').textContent = news || (state.tab === 'today' ? `${dayName(today())} ${L.uk(today())}` : jobName('CH')); $('#sub').className = news ? 'wait' : '';
+    $('#title').textContent = state.tab === 'today' ? jobName(st.open ? st.job_code : state.pickJob) : TITLES[state.tab];
     $('#toast').textContent = state.msg; $('#toast').className = state.msg ? 'show' : '';
   }
 
@@ -120,39 +134,56 @@
     if (more.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="more"><span class="ico amber">${ic('rfi')}</span><span>${more.length} RFI${more.length > 1 ? 's' : ''} answered but not finished</span>${ic('chev', 'dim')}</button>`);
     ncrs.slice(0, 2).forEach((n) => attn.push(`<button class="row" data-act="ncr" data-id="${esc(n.ncr_id)}"><span class="ico ${L.ncrOverdue(n) ? 'red' : 'amber'}">${ic('ncr')}</span><span>${esc(n.ncr_id)} to be put right by ${esc(dmy(n.target_date))}</span>${ic('chev', 'dim')}</button>`));
     const jobChips = jobs().map((j) => `<button class="${state.pickJob === j.job_code ? 'on' : ''}" data-act="pickjob" data-job="${esc(j.job_code)}">${esc(j.name || j.job_code)}</button>`).join('');
+    const paid = td && td.hours !== null ? td.hours : 0;
     return `
-    <p class="date">${esc(dayName(t))} ${esc(L.uk(t))}</p>
-    <section class="card hero ${st.open ? 'on' : ''}">
-      <div class="state"><span class="pulse"></span>${fin ? 'Done' : st.open ? 'On site' : 'Off site'}</div>
-      ${fin ? `<h1>Finished for today</h1><p class="sub">Stopped work at ${esc(fin.time)} · ${td && td.hours !== null ? `${td.hours.toFixed(1)} h paid` : ''}. Anything your iPhone logs after that doesn't count.</p>
-      <button class="ghost wide" data-act="unfinish" data-id="${esc(fin.event_id || '')}">I'm back at work, undo</button>`
-    : `${st.open ? `<h1>${esc(jobName(st.job_code))}</h1><p class="sub">Since ${esc(st.since)} · ${esc(sourceLine(st))}</p>` : `<h1>Not clocked in</h1><p class="sub">Your iPhone logs you in when you arrive. Use the button if it doesn't.</p><div class="seg jobs">${jobChips}</div>`}
-      <button class="big ${st.open ? 'out' : 'in'}" data-act="${st.open ? 'clockout' : 'clockin'}">${st.open ? 'Clock out' : 'Clock in'}</button>
-      ${st.open || (td && td.hours) ? `<button class="ghost wide" data-act="finish">${ic('stop')}Finish work for today</button>` : ''}`}
-    </section>
-    <section class="card stats">
-      <div><b>${td && td.hours !== null ? td.hours.toFixed(1) : '0.0'}</b><span>hours today</span></div>
-      <div><b>${wk.hours.toFixed(1)}</b><span>this week</span></div>
-      <div><b>${td && td.unpaid_mins ? td.unpaid_mins : 0}</b><span>min unpaid</span></div>
-    </section>
-    <section class="card">
-      <div class="head"><h2>Today</h2><button class="link" data-act="tab" data-tab="log">Edit times</button></div>
-      ${timeline(t, false)}
+    <section class="hero ${st.open ? 'on' : ''}">
+      ${dial(st, fin, paid)}
+      ${fin ? `<p class="sub">Anything your iPhone logs after that doesn't count.</p><button class="ghost" data-act="unfinish" data-id="${esc(fin.event_id || '')}">I'm back at work, undo</button>`
+    : `${st.open ? `<p class="sub">On site · ${esc(sourceLine(st))}</p>` : `<div class="seg jobs">${jobChips}</div><p class="sub">Your iPhone logs you in when you arrive. Tap the clock if it doesn't.</p>`}
+      ${st.open || (td && td.hours) ? `<button class="ghost" data-act="finish">${ic('stop')}Finish work for today</button>` : ''}`}
     </section>
     ${attn.length ? `<section class="card"><div class="head"><h2>Needs you</h2></div><div class="rows">${attn.join('')}</div></section>` : ''}
-    <button class="fab" data-act="newrfi" aria-label="New RFI">${ic('mic')}<span>New RFI</span></button>`;
+    <section class="card">
+      <div class="head"><h2>Today</h2></div>
+      <div class="stats">
+        <div><b>${paid.toFixed(1)}</b><span>hours today</span></div>
+        <div><b>${wk.hours.toFixed(1)}</b><span>this week</span></div>
+        <div><b>${td && td.unpaid_mins ? td.unpaid_mins : 0}</b><span>min unpaid</span></div>
+      </div>
+      ${timeline(t, false)}
+      <div class="rows"><button class="row" data-act="tab" data-tab="log"><span class="ico">${ic('hours')}</span><span>Hours and pay</span>${ic('chev', 'dim')}</button></div>
+    </section>`;
+  }
+  // The clock: a ring that fills through a normal 8.5 hour day, and the whole dial is the button
+  const RING = 2 * Math.PI * 130;
+  function dial(st, fin, paid) {
+    const full = Math.min(1, paid / 8.5);
+    const ring = `<svg class="dl" viewBox="0 0 280 280" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="16" transform="rotate(-90 140 140)"><circle cx="140" cy="140" r="130" stroke-opacity=".16"/>
+      ${full > 0.005 ? `<circle class="fill" cx="140" cy="140" r="130" stroke-linecap="round" stroke-opacity="${st.open ? 1 : 0.5}" stroke-dasharray="${full * RING} ${RING}"/>` : ''}
+      <circle class="sweep" cx="140" cy="140" r="130" stroke-linecap="round" stroke-dasharray="${RING * 0.22} ${RING}"/></g></svg>`;
+    if (fin) return `<div class="clk">${ring}<span class="face"><span class="state">Finished for today</span><b>${esc(fin.time)}</b><span class="do">${paid.toFixed(1)} h paid</span></span></div>`;
+    const top = `<span class="state"><i></i>${st.open ? `Since ${esc(st.since)}` : 'Off site'}</span>`;
+    if (state.clk === 'done') return `<div class="clk">${ring}<span class="face">${top}${ic('tick')}<span class="do">${st.open ? 'Clocked in' : 'Clocked out'}</span></span></div>`;
+    return `<button class="clk${state.clk === 'busy' ? ' busy' : ''}" data-act="${st.open ? 'clockout' : 'clockin'}">${ring}<span class="face">${top}<b data-now>${nowHM()}</b><span class="do">${st.open ? 'Clock out' : 'Clock in'}</span></span></button>`;
   }
   async function where() {
     if (!navigator.geolocation) return {};
     return new Promise((res) => navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude.toFixed(5), lng: p.coords.longitude.toFixed(5) }), () => res({}), { timeout: 6000, maximumAge: 60000 }));
   }
   async function clock(ev) {
+    if (state.clk) return;
     const st = L.onSite(T('TimeLog'));
     const job = ev === 'Left site' ? st.job_code : state.pickJob;
-    const pos = await where();
-    S.append('TimeLog', { job_code: job, date: today(), time: nowHM(), event: ev, source: 'Clock button', edited: 'No', lat: pos.lat || '', lng: pos.lng || '' }, ev === 'Arrived site' ? 'Clock in button' : 'Clock out button');
-    toast(ev === 'Arrived site' ? `Clocked in at ${jobName(job)}, ${nowHM()}` : `Clocked out, ${nowHM()}`);
-    save();
+    state.clk = 'busy'; const t0 = Date.now(); const face = $('.clk'); if (face) face.classList.add('busy');
+    try {
+      const pos = await where();
+      S.append('TimeLog', { job_code: job, date: today(), time: nowHM(), event: ev, source: 'Clock button', edited: 'No', lat: pos.lat || '', lng: pos.lng || '' }, ev === 'Arrived site' ? 'Clock in button' : 'Clock out button');
+      sync(true);
+      if (!calm()) await wait(900 - ((Date.now() - t0) % 900)); // let the ring finish its lap
+      state.clk = 'done'; render(true);
+      if (state.tab !== 'today') toast(ev === 'Arrived site' ? `Clocked in at ${jobName(job)}` : 'Clocked out');
+      await wait(900);
+    } finally { state.clk = null; render(); }
   }
 
   function finish(date, time) {
@@ -210,7 +241,7 @@
       <label>Time <input type="time" name="time" value="${esc(e ? L.t5(e.time) : nowHM())}" required></label></div>
       <label>Note <input name="notes" value="${esc(e ? String(e.notes || '').replace(/\[form [^\]]+\]/, '').trim() : '')}" placeholder="Optional"></label>
       <button class="big in" data-act="saveev" data-id="${esc(id || '')}">Save</button>
-      ${e ? `<button class="ghost wide danger" data-act="delev" data-id="${esc(id)}">Remove this entry</button>` : ''}`;
+      ${e ? `<button class="ghost wide danger" data-hold data-act="delev" data-id="${esc(id)}">Hold to remove this entry</button><p class="small muted center">It stays in the change log.</p>` : ''}`;
   }
 
   /* ---------- RFIs ---------- */
@@ -219,13 +250,14 @@
     const all = T('RFIs').sort((a, b) => (a.rfi_id < b.rfi_id ? 1 : -1));
     const rows = all.filter(rfiSegs[state.rfiSeg][1]);
     return `<div class="seg">${Object.entries(rfiSegs).map(([k, [n, fn]]) => `<button class="${state.rfiSeg === k ? 'on' : ''}" data-act="rfiseg" data-seg="${k}">${n}<em>${all.filter(fn).length}</em></button>`).join('')}</div>
+      <button class="big add" data-act="newrfi">${ic('mic')}New RFI</button>
       <section class="card list">${rows.map((r) => `<button class="item" data-act="rfi" data-id="${esc(r.rfi_id)}">
         <span class="main"><span class="id">${esc(r.rfi_id.replace(/^CH-/, ''))}</span><b>${esc(r.subject || (r.question || '').slice(0, 60))}</b>
         <small>${L.rfiIsOut(r) && r.due_date ? `${L.rfiOverdue(r) ? '<span class="red">Overdue</span> · ' : ''}due ${esc(dmy(r.due_date))}` : r.responded_date ? `answered ${esc(dmy(r.responded_date))}` : `raised ${esc(dmy(r.raised_date))}`}${r._pending ? ' · not sent yet' : ''}</small></span>
         ${chip(r.status, statusKind(r.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
       <label class="drop" id="respDrop">${ic('file')}<span><b>Add RFI responses</b><small>Pick the Word files Ashington Hill sent back. You can add them all at once.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1"></label>
       <button class="ghost wide" data-act="tracker">${ic('file')}Email me the RFI tracker</button>
-      <button class="fab" data-act="newrfi" aria-label="New RFI">${ic('mic')}<span>New RFI</span></button>`;
+`;
   }
   function rfiSheet(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!r) return '<p>Not found.</p>';
@@ -239,7 +271,7 @@
       ${r.status === 'Draft' ? '' : `<label class="drop" id="respDrop">${ic('file')}<span><b>Add their response</b><small>Word file fills everything in. A PDF or photo is just filed.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1" data-id="${esc(r.rfi_id)}"></label>`}
       <button class="big in" data-act="rshare" data-id="${esc(r.rfi_id)}">Share the Word copy</button>
       ${r.status === 'Draft' ? `<button class="ghost wide" data-act="rstartid" data-id="${esc(r.rfi_id)}">${ic('hand')}Go through the form again</button><button class="ghost wide" data-act="rsent" data-id="${esc(r.rfi_id)}">Mark as sent</button>` : ''}
-      <button class="ghost wide danger" data-act="delrfi" data-id="${esc(r.rfi_id)}">Delete this RFI</button><p class="small muted">${r.status === 'Draft' ? `Deleting frees ${esc(r.rfi_id)} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${esc(r.rfi_id)} is used again for your next RFI.`}</p>
+      <button class="ghost wide danger" data-hold data-act="delrfi" data-id="${esc(r.rfi_id)}">Hold to delete this RFI</button><p class="small muted">${r.status === 'Draft' ? `Deleting frees ${esc(r.rfi_id)} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${esc(r.rfi_id)} is used again for your next RFI. If Ashington Hill already has it, tell them it's withdrawn so the number isn't confused later.`}</p>
       <h3 id="trackLine">Tracker line</h3><p class="small muted">Change anything here and the tracker is made again and emailed to you.</p>
       ${r.status === 'Draft' ? `<p class="small muted">Drafts get written up in the Chase House RFI template before they go. Change the wording here, then set it to Open once it's sent.</p><label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
       <label>Status <select name="status">${opts(listOf('RFI status', ['Draft', 'Open', 'With Architect', 'With Employer', 'Further info to follow', 'Responded', 'Closed', 'Withdrawn']), r.status)}</select></label>
@@ -453,7 +485,7 @@
       email: true, subject: `Chase House RFI tracker ${dmy(today())}`, note: `${why ? `${why}. ` : ''}${count} RFIs on the tracker, ${open} still waiting for an answer, ${more} answered but not finished.` }, 'RFI tracker');
     localStorage.removeItem('sm.tracker.owed');
     if (manual) toast('Tracker made. It goes to Drive and your email when you have signal.');
-    save();
+    save(); return true;
   }
 
   async function saveRfi() {
@@ -673,11 +705,12 @@
     const isOpen = (n) => n.status !== 'Closed';
     const rows = all.filter((n) => (state.ncrSeg === 'open' ? isOpen(n) : !isOpen(n)));
     return `<div class="seg"><button class="${state.ncrSeg === 'open' ? 'on' : ''}" data-act="ncrseg" data-seg="open">Open<em>${all.filter(isOpen).length}</em></button><button class="${state.ncrSeg === 'closed' ? 'on' : ''}" data-act="ncrseg" data-seg="closed">Closed out<em>${all.filter((n) => !isOpen(n)).length}</em></button></div>
+      <button class="big add" data-act="newncr">${ic('plus')}New NCR</button>
       <section class="card list">${rows.map((n) => `<button class="item" data-act="ncr" data-id="${esc(n.ncr_id)}">
         <span class="main"><span class="id">${esc(n.ncr_id.replace(/^CH-/, ''))}</span><b>${esc(n.location || n.description || '')}</b>
         <small>${isOpen(n) && n.target_date ? `${L.ncrOverdue(n) ? '<span class="red">Overdue</span> · ' : ''}put right by ${esc(dmy(n.target_date))}` : n.closed_date ? `closed ${esc(dmy(n.closed_date))}` : `raised ${esc(dmy(n.raised_date || n.found_date))}`}${n._pending ? ' · not sent yet' : ''}</small></span>
         ${chip(n.priority === 'Urgent' && isOpen(n) ? 'Urgent' : n.status, n.priority === 'Urgent' && isOpen(n) ? 'red' : statusKind(n.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
-      <button class="fab" data-act="newncr" aria-label="New NCR">${ic('plus')}<span>New NCR</span></button>`;
+`;
   }
   const NCR_FOLDER_ID = '1IAn1PRkA2786XMRTmaMfxyHf1sZQRxMC';
   const NCR_FROM = 'Ashington Hill (Chris Lyford MRICS)';
@@ -824,7 +857,7 @@
     const rows = D[list].map((p, i) => `<div class="pick${tick && !p.on ? ' off' : ''}">
       ${tick ? `<button class="tick${p.on ? ' on' : ''}" data-act="dtoggle" data-list="${list}" data-i="${i}" aria-label="On site"></button>` : ''}
       <span>${esc(p[cols[0]])}<small>${esc(cols.slice(1).map((c) => p[c]).filter(Boolean).join(' · '))}</small></span>
-      <button class="iconbtn sm" data-act="drem" data-list="${list}" data-i="${i}" aria-label="Remove">${ic('close')}</button></div>`).join('');
+      <button class="iconbtn sm" data-hold data-act="drem" data-list="${list}" data-i="${i}" aria-label="Remove">${ic('close')}</button></div>`).join('');
     return `${rows ? `<div class="picks">${rows}</div>` : ''}
       <div class="addrow">${cols.map((c, j) => `<input id="na_${c}" placeholder="${labels[j]}">`).join('')}
       <button class="ghost" data-act="dadd" data-list="${list}" data-cols="${cols.join(',')}">${ic('plus')}Add</button></div>
@@ -905,7 +938,7 @@
     if (D && D.date === date) { D._pc = list.length; saveDraft(); }
     g.innerHTML = list.length ? `<div class="photos">${list.map((p, i) => { const u = URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' })); photoUrls.push(u);
       return `<div class="photo"><img src="${u}" alt="Photo ${i + 1}"><div class="pmeta"><span>${i + 1}${p.at ? ` · ${esc(p.at)}` : ''}</span>
-        <button class="iconbtn sm" data-act="phrem" data-id="${esc(p.id)}" aria-label="Remove photo">${ic('close')}</button></div>
+        <button class="iconbtn sm" data-hold data-act="phrem" data-id="${esc(p.id)}" aria-label="Remove photo">${ic('close')}</button></div>
         <input data-pc="${esc(p.id)}" value="${esc(p.caption)}" placeholder="What it shows, e.g. Kitchen steel in"></div>`; }).join('')}</div>` : '';
   }
   async function addPhotos(input) {
@@ -999,7 +1032,7 @@
         <small>${[d.labour !== '' && d.labour !== undefined ? `${esc(d.labour)} on site` : '', d.weather_am ? esc(d.weather_am) : '', d._pending ? 'not sent yet' : ''].filter(Boolean).join(' · ')}</small>
         ${d.notes ? `<span class="snip">${esc(String(d.notes).slice(0, 120))}</span>` : ''}</span>
         ${chip(T('Files').some((f) => f.record_id === d.diary_id) ? 'In Drive' : (d.status || 'Saved'), T('Files').some((f) => f.record_id === d.diary_id) ? 'green' : 'amber')}</button>`).join('') || '<p class="muted small pad">No diary entries yet.</p>'}</section>
-      <button class="fab" data-act="dstart" data-date="" aria-label="Diary for another day">${ic('plus')}<span>Other day</span></button>`;
+      <button class="ghost wide" data-act="dstart" data-date="">${ic('plus')}Diary for another day</button>`;
   }
   function diarySheet(id) {
     const r = T('Diary').find((x) => x.diary_id === id); if (!r) return '<p>Not found.</p>';
@@ -1189,30 +1222,67 @@
   /* ---------- render ---------- */
   const SCREENS = { today: today_, log: log_, rfis: rfis_, ncrs: ncrs_, diary: diary_ };
   const TITLES = { today: 'Site Manager', log: 'Hours', rfis: 'RFIs', ncrs: 'NCRs', diary: 'Site diary' };
-  function render() {
-    if (!S.cfg()) { $('#main').innerHTML = setup_(); $('#nav').hidden = true; $('#bar').innerHTML = ''; $('#title').textContent = 'Site Manager'; return; }
+  const ORDER = ['today', 'rfis', 'ncrs', 'diary', 'log'];
+  let late = false; // a redraw waiting for a button on the page to finish what it's doing
+  function render(now) {
+    if (now !== true && ((state.clk && state.tab === 'today') || (saving && $('#main').contains(saving.el)))) { late = true; return; }
+    late = false;
+    if (!S.cfg()) { $('#main').innerHTML = `<div class="band"></div>${setup_()}`; $('#nav').hidden = true; $('#bar').innerHTML = ''; $('#title').textContent = 'Site Manager'; $('#sub').textContent = ''; return; }
     $('#nav').hidden = false;
-    $('#title').textContent = TITLES[state.tab];
     renderBar();
     const first = !V().fetchedAt && !V().pending;
-    $('#main').innerHTML = first ? '<p class="muted center pad">Loading your Database</p>' : SCREENS[state.tab]();
-    document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
+    $('#main').innerHTML = `${state.tab === 'today' && !first ? '' : '<div class="band"></div>'}${first ? '<p class="card muted center">Loading your Database</p>' : SCREENS[state.tab]()}`;
+    document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab)); placeInd();
     const pick = $('#logPick'); if (pick) pick.onchange = () => { state.logDay = pick.value || today(); render(); };
     updatePhotoCount();
   }
-  function openSheet(html) { $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; if ($('#photoGrid')) fillPhotoGrid(); }
+  function placeInd() {
+    const i = $('#nav .ind'); const on = $('#nav button.on'); i.style.opacity = on ? 1 : 0;
+    if (on) { i.style.width = `${on.offsetWidth}px`; i.style.left = `${on.offsetLeft}px`; }
+  }
+  // Move to another screen: the old one leaves and the new one comes in from the side you're heading for
+  function go(tab) {
+    const from = ORDER.indexOf(state.tab); const to = ORDER.indexOf(tab); const main = $('#main'); let old = null;
+    document.querySelectorAll('.old').forEach((o) => o.remove());
+    if (from !== to && !calm() && S.cfg()) {
+      const box = main.getBoundingClientRect(); old = document.createElement('div'); old.className = 'scr old'; old.inert = true; old.style.top = `${box.top}px`;
+      old.append(...main.childNodes); old.querySelectorAll('[data-act],[id]').forEach((x) => { x.removeAttribute('data-act'); x.removeAttribute('id'); });
+    }
+    state.tab = tab; render(true); window.scrollTo(0, 0);
+    main.classList.remove('ir', 'il');
+    if (!old) return;
+    main.after(old); void main.offsetWidth;
+    main.classList.add(to > from ? 'ir' : 'il'); old.classList.add(to > from ? 'ol' : 'or');
+    clearTimeout(go.t); go.t = setTimeout(() => { old.remove(); main.classList.remove('ir', 'il'); }, 390);
+  }
+  function openSheet(html) {
+    if (saving) saving.shut = false;
+    document.body.classList.remove('adding');  $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; if ($('#photoGrid')) fillPhotoGrid(); }
   async function updatePhotoCount() {
     const el = $('#photoCount'); if (!el || !window.PH) return;
     let n = 0; try { n = await PH.count(el.dataset.date); } catch (e) { return; }
     el.textContent = n ? `${n} photo${n > 1 ? 's' : ''} waiting for today's diary` : 'Snap them as you go. They go in when you do the diary.';
   }
-  function closeSheet() { $('#sheet').classList.remove('open'); if (brec) brec.stop(); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
+  function addSheet() {
+    let draft = null; try { draft = localStorage.getItem(dkey(today())); } catch (e) { draft = null; }
+    const has0 = T('Diary').some((d) => L.d10(d.date) === today() && d.job_code === 'CH');
+    const row = (act, icon, b, small, extra) => `<button class="item" data-act="${act}"${extra || ''}><span class="ico">${ic(icon)}</span><span class="main"><b>${b}</b><small>${small}</small></span>${ic('chev', 'dim')}</button>`;
+    return `<h2>Add something</h2><div class="addlist">${row('newrfi', 'rfi', 'New RFI', 'Say it and the form fills itself in')}${row('newncr', 'ncr', 'New NCR', 'One you\'ve been sent, or one you\'re raising')}${row('dstart', 'diary', draft ? 'Carry on with today\'s diary' : has0 ? 'Change today\'s diary' : 'Today\'s diary', 'It asks you each section in turn', ` data-date="${today()}"`)}</div>`;
+  }
+  function closeSheet(now) {
+    if (saving && now !== true) saving.shut = true; // the button says Saved first, then the sheet goes
+    else {
+      $('#sheet').classList.remove('open', 'spot'); document.body.classList.remove('adding');
+      document.querySelectorAll('.dim,.me').forEach((x) => x.classList.remove('dim', 'me'));
+    }
+    if (brec) brec.stop(); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
   const form = () => { const o = {}; document.querySelectorAll('#sheet [name]').forEach((el) => { o[el.name] = el.value.trim(); }); return o; };
   const changed = (row, f) => { const c = {}; Object.keys(f).forEach((k) => { const cur = L.isIso(String(row[k])) ? L.d10(row[k]) : String(row[k] === undefined || row[k] === null ? '' : row[k]); if (cur !== f[k]) c[k] = f[k]; }); return c; };
 
   /* ---------- actions ---------- */
   const A = {
-    tab: (d) => { state.tab = d.tab; if (d.seg) state.rfiSeg = d.seg; closeSheet(); render(); window.scrollTo(0, 0); },
+    tab: (d) => { if (d.seg) state.rfiSeg = d.seg; closeSheet(true); go(d.tab); },
+    add: () => { openSheet(addSheet()); document.body.classList.add('adding'); },
     sync: () => sync(false),
     settings: () => openSheet(settingsSheet()),
     clearbad: () => { S.clearFailed(); openSheet(settingsSheet()); },
@@ -1241,7 +1311,7 @@
       }
       state.logDay = f.date; closeSheet(); save();
     },
-    delev: (d) => { if (!confirm('Remove this entry from your hours? It stays in the change log.')) return; S.update('TimeLog', d.id, { removed: 'Yes' }, 'Removed in the app'); closeSheet(); save(); },
+    delev: (d) => { S.update('TimeLog', d.id, { removed: 'Yes' }, 'Removed in the app'); closeSheet(); save(); },
     gap: (d) => {
       const g = JSON.parse(d.g); if ((d.type === 'Personal') === g.personal) return;
       if (g.gap_id) S.update('Gaps', g.gap_id, { type: d.type }, 'Marked in the app');
@@ -1270,8 +1340,6 @@
     delrfi: (d) => {
       const r = T('RFIs').find((x) => x.rfi_id === d.id); if (!r) return;
       const draft = r.status === 'Draft';
-      if (!confirm(draft ? `Delete ${d.id} "${r.subject || ''}"? It's only a draft, so the number is freed for your next RFI.`
-        : `Delete ${d.id} "${r.subject || ''}"? It comes off the RFI tracker and the number is freed. If Ashington Hill already has it, tell them it's withdrawn so the number isn't confused later.`)) return;
       const gone = `${d.id}-DELETED-${Date.now().toString(36)}`;
       const unsent = S.dropCalls(d.id); // Word copy not uploaded yet? Then it never goes
       T('Files').filter((f) => String(f.record_id) === d.id).forEach((f) => S.update('Files', f.file_id, { record_id: gone, removed: 'Yes' }, `${d.id} draft deleted`));
@@ -1336,7 +1404,7 @@
     dgo: (d) => goStep(Number(d.i)),
     dset: (d) => { D[d.f] = D[d.f] === d.v ? '' : d.v; saveDraft(); openSheet(wizard()); },
     dnone: (d) => { D[d.f] = d.v; goStep(dstep + 1); },
-    phrem: async (d) => { if (!confirm('Remove this photo from the diary?')) return; await PH.remove(d.id); fillPhotoGrid(); },
+    phrem: async (d) => { await PH.remove(d.id); fillPhotoGrid(); },
     dmark: (d) => { D.done[d.k] = 1; if (d.k === 'visitors') D.visitors = D.visitors.filter(Boolean); goStep(dstep + 1); },
     dsafe: () => { D.safety_ok = !D.safety_ok; saveDraft(); openSheet(wizard()); },
     dtoggle: (d) => { const p = D[d.list][Number(d.i)]; p.on = !p.on; saveDraft(); openSheet(wizard()); },
@@ -1350,7 +1418,7 @@
     dlisten: (d) => listenInto(d.f),
     dsave: () => saveDiary(),
     dshare: (d) => shareDoc(d.id),
-    close: closeSheet,
+    close: () => closeSheet(true),
     pay: (d) => openPay(d),
     payfaceid: () => payFaceIdSetup(),
     paypinset: async () => { const v = ($('#sheet [name=paypin]') || {}).value || ''; if (!/^\d{4,}$/.test(v)) { toast('Use at least 4 digits.'); return; } const p = payStore(); p.pinHash = await sha(v); paySave(p); payOpenUntil = Date.now() + 5 * 60 * 1000; openSheet(paySheet()); },
@@ -1360,11 +1428,74 @@
     leave: (d) => { const p = payStore(); if (d.v) p.leave[d.date] = d.v; else delete p.leave[d.date]; paySave(p); render(); },
   };
 
+  /* ---------- how the buttons feel ---------- */
+  // Saving and sending: the button spins for as long as the job takes, and only says it's done once it is.
+  const DONE = { rsave: 'Saved', dsave: 'Saved', fsave: 'Saved', respsave: 'Saved', savencr: 'Saved', saveev: 'Saved', savefinish: 'Saved', saverfi: 'Saved', saverfinew: 'Saved', rsent: 'Marked as sent', fsent: 'Marked as sent', tracker: 'Tracker made', rshare: '', dshare: '', fshare: '' };
+  async function work(el, fn) {
+    const label = el.innerHTML; const t0 = Date.now(); const word = DONE[el.dataset.act]; const me = { el, shut: false }; saving = me;
+    $('#sheet').classList.add('saving'); el.classList.add('busy'); el.setAttribute('aria-busy', 'true');
+    const text = el.textContent.trim(); el.innerHTML = `${ic('sync', 'spin')}${esc(text)}`;
+    let ok = false;
+    try {
+      const job = fn(el.dataset); const res = job && job.then ? await job : job;
+      ok = !!word && (me.shut || res === true);
+      if (ok) {
+        await wait(Math.max(0, 420 - (Date.now() - t0)));
+        el.classList.remove('busy'); el.innerHTML = `${ic('tick', 'pop')}${word}`;
+        await wait(550);
+      }
+    } finally {
+      saving = null; $('#sheet').classList.remove('saving'); el.classList.remove('busy'); el.removeAttribute('aria-busy');
+      if (me.shut) closeSheet(true); else el.innerHTML = label;
+      if (late) render();
+    }
+  }
+  function press(el) {
+    const fn = A[el.dataset.act]; if (!fn || saving) return;
+    if (el.dataset.act in DONE && el.matches('.big,.ghost')) { work(el, fn); return; }
+    const row = el.matches('.item,.row,.tl.tap') && !el.closest('#sheet') && el.dataset.act !== 'tab';
+    if (row) { $('#sheet').classList.add('spot'); el.classList.add('me'); el.parentElement.classList.add('dim'); }
+    else if (el.matches('.big,.ghost,.chipbtn,.cta,.micbtn,.iconbtn')) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
+    fn(el.dataset);
+  }
+  // Deleting: keep your thumb down until the button fills
+  let hold = null; let held = false; let downOn = null;
+  const holdOff = () => { if (hold) { clearTimeout(hold.t); hold.fill.remove(); hold = null; } };
+  document.addEventListener('pointerdown', (e) => {
+    held = false; downOn = e.target;
+    const b = e.target.closest('[data-hold]'); if (!b || e.button || saving) return;
+    holdOff(); const fill = document.createElement('span'); fill.className = 'hold'; b.append(fill);
+    hold = { fill, t: setTimeout(() => { holdOff(); held = true; press(b); }, 820) };
+  });
+  ['pointerup', 'pointercancel', 'scroll'].forEach((x) => document.addEventListener(x, holdOff, true));
+  document.addEventListener('pointermove', (e) => { if (hold && !(document.elementFromPoint(e.clientX, e.clientY) || document.body).closest('[data-hold]')) holdOff(); });
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold],.clk')) e.preventDefault(); });
+  document.addEventListener('touchstart', () => {}, { passive: true }); // without this the iPhone doesn't show buttons being pressed
+
+  // Swipe sideways between the screens on the bottom bar
+  let sw = null; let swiped = false;
+  $('#main').addEventListener('touchstart', (e) => {
+    const t = e.touches[0]; sw = null;
+    if (e.touches.length > 1 || t.clientX < 28 || t.clientX > innerWidth - 28 || e.target.closest('input,select,textarea,[data-hold]')) return; // the edges belong to the iPhone
+    sw = { x: t.clientX, y: t.clientY, at: Date.now() };
+  }, { passive: true });
+  $('#main').addEventListener('touchend', (e) => {
+    if (!sw) return; const t = e.changedTouches[0]; const x = t.clientX - sw.x; const y = t.clientY - sw.y; const quick = Date.now() - sw.at < 700; sw = null;
+    if (!quick || Math.abs(x) < 70 || Math.abs(x) < Math.abs(y) * 2) return;
+    const i = ORDER.indexOf(state.tab) + (x < 0 ? 1 : -1); if (state.tab === 'log' ? x < 0 : i < 0 || i > 3) return;
+    swiped = true; setTimeout(() => { swiped = false; }, 350); go(state.tab === 'log' ? 'today' : ORDER[i]);
+  }, { passive: true });
+
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
-    const fn = A[el.dataset.act]; if (fn) { e.preventDefault(); fn(el.dataset); }
+    if (swiped || held) { held = false; e.preventDefault(); return; } // the end of a swipe or a hold isn't a tap
+    if (!A[el.dataset.act]) return;
+    e.preventDefault();
+    if ('hold' in el.dataset && e.detail) { toast('Keep your thumb down to delete'); return; } // the keyboard and VoiceOver go straight through
+    press(el);
   });
-  $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+  window.addEventListener('resize', () => { if (!$('#nav').hidden) placeInd(); });
+  $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' && downOn === e.target && !saving) closeSheet(true); });
   document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[type=file][data-photo-date]')) addPhotos(e.target); });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.ncrfile) { addNcrFiles(e.target.files); e.target.value = ''; } });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.respfile) { const files = Array.from(e.target.files); const id = e.target.dataset.id; e.target.value = ''; readResponses(files, id); } });
@@ -1412,5 +1543,6 @@
   sync(true);
   setInterval(() => sync(true), 5 * 60 * 1000);
   setInterval(() => { if (!state.syncing && state.tab === 'today' && !$('#sheet').classList.contains('open')) render(); }, 60 * 1000);
+  setInterval(() => { const n = $('#main [data-now]'); if (n && n.textContent !== nowHM()) n.textContent = nowHM(); }, 2000);
   window.__app = { A, state, render };
 })();
