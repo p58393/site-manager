@@ -51,10 +51,11 @@
     if (!navigator.onLine) { if (!quiet) toast('No signal. Changes are saved on the phone and will send later.'); return; }
     state.syncing = true; renderBar();
     try {
-      const r = await S.sync();
+      const r = await S.sync(); state.syncBad = r.failed.length > 0;
       if (r.failed.length) toast(`${r.failed.length} change(s) were refused by the Database. See Settings.`);
       else if (!quiet) toast(r.sent ? `Sent ${r.sent} change(s). Up to date.` : 'Up to date.');
     } catch (e) {
+      state.syncBad = true;
       if (!quiet) toast(e.message === 'Failed to fetch' ? 'Couldn\'t reach the Database. Will retry.' : `Sync failed: ${e.message}`);
     } finally { state.syncing = false; render(); }
     if (navigator.onLine && !catchUpDocs.running) { catchUpDocs.running = true; try { await catchUpDocs(); await loadUpdates(); } finally { catchUpDocs.running = false; } }
@@ -63,6 +64,14 @@
   const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
   const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
+  // The dot in the sync button. Green: everything is saved and fresh. Red: more than 5 minutes old, something still to send, or the last try failed.
+  // It holds still while a sync is running, so a quick save doesn't flash red.
+  const STALE = 5 * 60 * 1000;
+  function syncDot() {
+    const b = $('#bar .sync'); if (!b) return; const v = V(); const old = !v.fetchedAt || Date.now() - Date.parse(v.fetchedAt) > STALE;
+    if (old || !state.syncing) state.fresh = !old && !v.pending && !state.syncBad;
+    b.classList.toggle('fresh', !!state.fresh);
+  }
   let saving = null; // the save button that's working, if there is one
   function renderBar() {
     const v = V(); const el = $('#bar'); if (!el) return;
@@ -75,6 +84,7 @@
     const b = $('.sync', el); ['busy', 'off', 'wait', 'ok'].forEach((k) => b.classList.toggle(k, k === kind));
     if (state.syncing) b.classList.add('turn'); else if (calm() || document.hidden) b.classList.remove('turn');
     b.setAttribute('aria-label', `Sync now. ${state.syncing ? 'Syncing' : news || ago(v.fetchedAt)}`);
+    setTimeout(syncDot, 0); // after a save has had the chance to start its sync
     $('[data-tab=log]', el).classList.toggle('on', state.tab === 'log');
     // The line under the title only speaks up when something hasn't gone yet
     const st = L.onSite(T('TimeLog'));
@@ -1596,7 +1606,8 @@
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
   render();
   sync(true);
-  setInterval(() => sync(true), 5 * 60 * 1000);
+  setInterval(() => sync(true), 4 * 60 * 1000); // inside the 5 minutes, so the dot stays green while the app is open and has signal
+  setInterval(syncDot, 5000);
   setInterval(() => { if (!state.syncing && state.tab === 'today' && !$('#sheet').classList.contains('open')) render(); }, 60 * 1000);
   setInterval(() => { const n = $('#main [data-now]'); if (n && n.textContent !== nowHM()) n.textContent = nowHM(); }, 2000);
   window.__app = { A, state, render };
