@@ -142,7 +142,7 @@
     if (drafts.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="draft"><span class="ico amber">${ic('rfi')}</span><span>${drafts.length} RFI draft${drafts.length > 1 ? 's' : ''} to review</span>${ic('chev', 'dim')}</button>`);
     if (od.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="out"><span class="ico red">${ic('rfi')}</span><span>${od.length} RFI${od.length > 1 ? 's' : ''} past due, no answer</span>${ic('chev', 'dim')}</button>`);
     const more = rfis.filter(L.rfiMoreInfo);
-    if (more.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="more"><span class="ico amber">${ic('rfi')}</span><span>${more.length} RFI${more.length > 1 ? 's' : ''} answered but not finished</span>${ic('chev', 'dim')}</button>`);
+    if (more.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="more"><span class="ico amber">${ic('rfi')}</span><span>${more.length} RFI${more.length > 1 ? 's' : ''} waiting on our reply</span>${ic('chev', 'dim')}</button>`);
     ncrs.slice(0, 2).forEach((n) => attn.push(`<button class="row" data-act="ncr" data-id="${esc(n.ncr_id)}"><span class="ico ${L.ncrOverdue(n) ? 'red' : 'amber'}">${ic('ncr')}</span><span>${esc(n.ncr_id)} to be put right by ${esc(dmy(n.target_date))}</span>${ic('chev', 'dim')}</button>`));
     const jobChips = jobs().map((j) => `<button class="${state.pickJob === j.job_code ? 'on' : ''}" data-act="pickjob" data-job="${esc(j.job_code)}">${esc(j.name || j.job_code)}</button>`).join('');
     const paid = td && td.hours !== null ? td.hours : 0;
@@ -272,7 +272,8 @@
   }
 
   /* ---------- RFIs ---------- */
-  const rfiSegs = { draft: ['Drafts', L.rfiIsDraft], out: ['Out', L.rfiIsOut], more: ['More info', L.rfiMoreInfo], recd: ['Answered', (r) => !L.rfiIsDraft(r) && !L.rfiIsOut(r) && !L.rfiMoreInfo(r)] };
+  const rfiSegs = { draft: ['Drafts', L.rfiIsDraft], out: ['With them', L.rfiIsOut], more: ['Our turn', L.rfiMoreInfo], recd: ['Finished', (r) => !L.rfiIsDraft(r) && !L.rfiIsOut(r) && !L.rfiMoreInfo(r)] };
+  const TURN_REV = (r) => { const q = L.parseJson(r.followup, null); return q ? q.rev : ''; };
   function rfis_() {
     const all = T('RFIs').sort((a, b) => (a.rfi_id < b.rfi_id ? 1 : -1));
     const rows = all.filter(rfiSegs[state.rfiSeg][1]);
@@ -280,27 +281,31 @@
       <button class="big add" data-act="newrfi">${ic('mic')}New RFI</button>
       <section class="card list">${rows.map((r) => `<button class="item" data-act="rfi" data-id="${esc(r.rfi_id)}">
         <span class="main"><span class="id">${esc(r.rfi_id.replace(/^CH-/, ''))}</span><b>${esc(r.subject || (r.question || '').slice(0, 60))}</b>
-        <small>${L.rfiIsOut(r) && r.due_date ? `${L.rfiOverdue(r) ? '<span class="red">Overdue</span> · ' : ''}due ${esc(dmy(r.due_date))}` : r.responded_date ? `answered ${esc(dmy(r.responded_date))}` : `raised ${esc(dmy(r.raised_date))}`}${r._pending ? ' · not sent yet' : ''}</small></span>
+        <small>${r.rev || TURN_REV(r) ? `Rev ${esc(TURN_REV(r) || r.rev)} · ` : ''}${L.rfiTurn(r) === 'reply' ? '<span class="ambert">reply written, not sent</span>' : L.rfiIsOut(r) && r.due_date ? `${L.rfiOverdue(r) ? '<span class="red">Overdue</span> · ' : ''}due ${esc(dmy(r.due_date))}` : r.responded_date ? `answered ${esc(dmy(r.responded_date))}` : `raised ${esc(dmy(r.raised_date))}`}${r._pending ? ' · not sent yet' : ''}</small></span>
         ${chip(r.status, statusKind(r.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
       <label class="drop" id="respDrop">${ic('file')}<span><b>Add RFI responses</b><small>Pick the Word files Ashington Hill sent back. You can add them all at once.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1"></label>
       <button class="ghost wide" data-act="tracker">${ic('file')}Email me the RFI tracker</button>
 `;
   }
+  const FACTS = [['reason_and_effect', 'Reason and effect'], ['proposed_solution', 'Proposed solution'], ['reference', 'Reference'], ['attachments', 'Attachments'], ['category', 'Category'], ['priority', 'Priority'], ['raised_date', 'Raised'], ['due_date', 'Answer needed by'], ['needed_date', 'Needed on site'], ['raised_by', 'Raised by'], ['sent_to', 'Sent to'], ['copied_to', 'Copied to'], ['cost_effect', 'Cost effect'], ['est_cost_gbp', 'Estimated cost (£)'], ['programme_effect', 'Programme effect'], ['est_delay_days', 'Delay (working days)'], ['responded_by', 'Responded by'], ['input_from', 'Input from'], ['instruction', 'Instruction to follow'], ['instruction_ref', 'Instruction ref'], ['notes', 'Notes']];
+  const fold = (id, title, body) => `<details class="fold" id="${id}"><summary>${title}${ic('chev', 'dim')}</summary><div>${body}</div></details>`;
   function rfiSheet(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!r) return '<p>Not found.</p>';
-    const f = (k, n) => (r[k] ? `<dt>${n}</dt><dd>${esc(L.isIso(String(r[k])) ? dmy(r[k]) : r[k])}</dd>` : '');
-    return `<p class="eyebrow">${esc(r.rfi_id)} ${chip(r.status, statusKind(r.status))}</p><h2>${esc(r.subject)}</h2>
-      ${r.status === 'Draft' ? '' : `<button class="ghost wide" data-act="trackline">${ic('hand')}Change the tracker line</button>`}
-      <dl>${f('question', 'Question')}${f('reason_and_effect', 'Reason and effect')}${f('proposed_solution', 'Proposed solution')}${f('reference', 'Reference')}${f('raised_date', 'Raised')}${f('due_date', 'Due')}${f('raised_by', 'Raised by')}${f('sent_to', 'Sent to')}${f('cost_effect', 'Cost effect')}${f('programme_effect', 'Programme effect')}</dl>
-      ${r.response_text || r.response_summary ? `<h3>Their response${r.rev ? ` to Rev ${esc(r.rev)}` : ''}</h3><dl><dd>${esc(r.response_text || r.response_summary)}</dd>${f('responded_by', 'Responded by')}</dl>` : ''}
-      ${followUpPart(r)}
-      <h3>Files</h3>${fileLinks(r.rfi_id)}
-      ${r.status === 'Draft' ? '' : `<label class="drop" id="respDrop">${ic('file')}<span><b>Add their response</b><small>Word file fills everything in. A PDF or photo is just filed.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1" data-id="${esc(r.rfi_id)}"></label>`}
-      <button class="big in" data-act="rshare" data-id="${esc(r.rfi_id)}">Share the Word copy</button>
-      ${r.status === 'Draft' ? `<button class="ghost wide" data-act="rstartid" data-id="${esc(r.rfi_id)}">${ic('hand')}Go through the form again</button><button class="ghost wide" data-act="rsent" data-id="${esc(r.rfi_id)}">Mark as sent</button>` : ''}
-      <button class="ghost wide danger" data-hold data-act="delrfi" data-id="${esc(r.rfi_id)}">Hold to delete this RFI</button><p class="small muted">${r.status === 'Draft' ? `Deleting frees ${esc(r.rfi_id)} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${esc(r.rfi_id)} is used again for your next RFI. If Ashington Hill already has it, tell them it's withdrawn so the number isn't confused later.`}</p>
-      <h3 id="trackLine">Tracker line</h3><p class="small muted">Change anything here and the tracker is made again and emailed to you.</p>
-      ${r.status === 'Draft' ? `<p class="small muted">Drafts get written up in the Chase House RFI template before they go. Change the wording here, then set it to Open once it's sent.</p><label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
+    const draft = r.status === 'Draft'; const them = L.rfiTurn(r) === 'them'; const rid = esc(r.rfi_id); const nf = T('Files').filter((f) => String(f.record_id) === r.rfi_id).length;
+    const addResp = draft ? '' : `<label class="drop" id="respDrop">${ic('file')}<span><b>Add their response</b><small>Word file fills everything in. A PDF or photo is just filed.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1" data-id="${rid}"></label>`;
+    return `<p class="eyebrow">${rid}${r.rev ? ` Rev ${esc(r.rev)}` : ''} ${chip(r.status, statusKind(r.status))}</p><h2>${esc(r.subject)}</h2>
+      ${followUpPart(r)}${them ? addResp : ''}
+      ${draft ? `<button class="big in" data-act="rshare" data-id="${rid}">Share the Word copy</button><button class="ghost wide" data-act="rsent" data-id="${rid}">Mark as sent</button><button class="ghost wide" data-act="rstartid" data-id="${rid}">${ic('hand')}Go through the form again</button>` : ''}
+      <div class="seg tabs" role="tablist">${[['replies', 'Replies', 0], ['details', 'Details', 0], ['files', 'Files', nf]].map(([k, n, c], i) => `<button role="tab" class="${i ? '' : 'on'}" aria-selected="${!i}" data-act="rtab" data-k="${k}">${n}${c ? `<em>${c}</em>` : ''}</button>`).join('')}</div>
+      <div data-pane="replies">${rounds(r)}</div>
+      <div data-pane="details" hidden><dl class="facts">${FACTS.filter(([k]) => has(r[k])).map(([k, n]) => `<div${String(r[k]).length > 20 ? ' class="wide"' : ''}><dt>${n}</dt><dd>${esc(L.isIso(String(r[k])) ? dmy(r[k]) : r[k])}</dd></div>`).join('')}</dl>
+        <div class="folds">${fold('foldLine', draft ? 'Change the wording' : 'Change the tracker line', trackLine(r))}
+        ${fold('foldDel', 'Delete this RFI', `<p class="small muted">${draft ? `Deleting frees ${rid} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${rid} is used again for your next RFI. If Ashington Hill already has it, tell them it's withdrawn so the number isn't confused later.`}</p><button class="ghost wide danger" data-hold data-act="delrfi" data-id="${rid}">Hold to delete this RFI</button>`)}</div></div>
+      <div data-pane="files" hidden>${fileLinks(r.rfi_id)}${them ? '' : addResp}${draft ? '' : `<button class="ghost wide" data-act="rshare" data-id="${rid}">${ic('file')}Share the first RFI</button>`}</div>`;
+  }
+  function trackLine(r) {
+    return `<p class="small muted">${r.status === 'Draft' ? 'Change the wording here, or set it to Open once it\'s sent.' : 'Change anything here and the tracker is made again and emailed to you.'}</p>
+      ${r.status === 'Draft' ? `<label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
       <label>Status <select name="status">${opts(listOf('RFI status', ['Draft', 'Open', 'With Architect', 'With Employer', 'Further info to follow', 'Responded', 'Closed', 'Withdrawn']), r.status)}</select></label>
       <div class="two"><label>Answer needed by <input type="date" name="due_date" value="${esc(L.d10(r.due_date))}"></label><label>Answered on <input type="date" name="responded_date" value="${esc(L.d10(r.responded_date))}"></label></div>
       <label>Response summary <textarea name="response_summary" rows="3">${esc(r.response_summary)}</textarea></label>
@@ -644,12 +649,27 @@
     brec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
     brec.start(); btn.innerHTML = ic('stop'); btn.classList.add('rec');
   }
-  function followUpPart(r) {
-    if (r.status === 'Draft') return '';
-    const q = L.parseJson(r.followup, null);
-    if (q && !q.sent) return `<h3>Rev ${esc(q.rev)} follow-up, not sent yet</h3><dl><dd>${esc(q.query)}</dd></dl>
-      <button class="ghost wide" data-act="fshare" data-id="${esc(r.rfi_id)}">${ic('file')}Share the Word copy of Rev ${esc(q.rev)}</button><button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('hand')}Change it</button><button class="ghost wide" data-act="fsent" data-id="${esc(r.rfi_id)}">${ic('tick')}Mark Rev ${esc(q.rev)} as sent</button>`;
-    return `${q ? `<h3>Rev ${esc(q.rev)} follow-up, sent</h3><dl><dd>${esc(q.query)}</dd></dl>` : ''}<button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('mic')}Reply on a continuation sheet</button>`;
+  function followUpPart(r) { // whose turn it is, and the one thing to do next
+    const turn = L.rfiTurn(r); if (turn === 'draft') return '';
+    const q = L.parseJson(r.followup, null); const id = esc(r.rfi_id); const line = (t, s2) => `<div class="turn ${turn}"><b>${t}</b><small>${s2}</small></div>`;
+    if (turn === 'reply') return `${line(`Your Rev ${esc(q.rev)} reply isn't sent yet`, 'It stays our turn until you mark it as sent.')}
+      <button class="big in" data-act="fshare" data-id="${id}">${ic('file')}Share the whole RFI, Rev ${esc(q.rev)}</button><button class="ghost wide" data-act="fsent" data-id="${id}">${ic('tick')}Mark Rev ${esc(q.rev)} as sent</button><button class="ghost wide" data-act="fstart" data-id="${id}">${ic('hand')}Change the reply</button>
+      `;
+    const reply = (cls) => `<button class="${cls}" data-act="fstart" data-id="${id}">${ic('mic')}Reply as Rev ${esc(L.nextRev(r.rev))}</button>`;
+    if (turn === 'them') return `${line('With Ashington Hill', `${r.rev ? `Rev ${esc(r.rev)}, ` : ''}${r.due_date ? `answer ${L.rfiOverdue(r) ? 'was due' : 'due'} ${esc(dmy(r.due_date))}` : 'no date set'}`)}`;
+    if (turn === 'us') return `${line('Our turn', 'They\'ve answered, but it isn\'t finished.')}${reply('big in')}`;
+    return `${line(r.status === 'Withdrawn' ? 'Withdrawn' : 'Finished', 'A reply opens it again under the same number.')}${reply('ghost wide')}`;
+  }
+  function rounds(r) { // every round of the RFI as a conversation, oldest first. Long ones open with a tap.
+    const h = L.rfiHistory(r); const turn = L.rfiTurn(r); const q = L.parseJson(r.followup, null); const isAns = (x) => /response/i.test(x.action);
+    const lastAns = h.filter(isAns).pop(); const lastAsk = h.filter((x) => !isAns(x)).pop();
+    const rows = h.map((x) => ({ them: isAns(x), who: isAns(x) ? 'Ashington Hill' : 'Us', rev: x.rev, d: x.date ? dmy(x.date) : 'no date',
+      text: x.text || (x === lastAns && (x.rev || '') === (r.rev || '') ? (r.response_text || r.response_summary) : !isAns(x) && !x.rev ? r.question : x === lastAsk && q && q.sent && q.rev === x.rev ? q.query : '') }));
+    if (r.status === 'Draft') rows[0].d = 'draft';
+    if (turn === 'reply') rows.push({ who: 'Us', rev: q.rev, d: 'not sent yet', text: q.query, wait: true });
+    return `<div class="talk">${rows.map((x) => { const t = String(x.text || ''); const long = t.length > 150 || t.split('\n').length > 3;
+      const top = `<span class="by"><b>${x.who}</b>${x.rev ? ` Rev ${esc(x.rev)}` : ''} · ${esc(x.d)}</span>`; const cls = `msg ${x.them ? 'them' : 'us'}${x.wait ? ' wait' : ''}`;
+      return long ? `<button class="${cls}" data-act="msg" aria-expanded="false">${top}<span class="tx">${esc(t)}</span><span class="more">Read it all</span></button>` : `<div class="${cls}">${top}<span class="tx">${t ? esc(t) : 'The wording is in the Word copy.'}</span></div>`; }).join('')}</div>`;
   }
   function startFollowUp(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); const q = L.parseJson(r.followup, null);
@@ -661,7 +681,7 @@
     const talk = (f, ph, rows) => `<div class="voice"><textarea data-uf="${f}" id="fv_${f}" rows="${rows}" placeholder="${esc(ph)}">${esc(U[f])}</textarea>${mic(f)}</div>`;
     const chips = (f) => `<div class="chips">${EFFECT.map((v) => `<button class="chipbtn${U[f] === v ? ' on' : ''}" data-act="fset" data-f="${f}" data-v="${v}">${v}</button>`).join('')}</div>`;
     const inp = (f, label, type) => `<label>${label}<input ${type ? `type="${type}"` : ''} data-uf="${f}" value="${esc(U[f])}"></label>`;
-    return `<p class="eyebrow">${esc(U.rfi_id)} · continuation sheet</p><h2>Follow-up query</h2>
+    return `<p class="eyebrow">${esc(U.rfi_id)} · reply on the continuation sheet</p><h2>Your Rev ${esc(U.rev)} reply</h2>
       <label>Their last response <textarea data-uf="last" rows="4" placeholder="Type or paste what they said">${esc(U.last)}</textarea></label>
       <label>Your reply or question</label>${talk('query', 'Answer what they asked, then say what you need', 7)}
       <label>Reason and effect on the works</label>${talk('reason', 'What it holds up and when', 4)}
@@ -669,22 +689,28 @@
       ${inp('attachments', 'Attachments')}
       <label>Possible cost effect</label>${chips('cost_effect')}${U.cost_effect === 'Yes' ? inp('cost', 'Roughly how much (£)', 'number') : ''}
       <label>Possible programme effect</label>${chips('programme_effect')}${U.programme_effect === 'Yes' ? inp('days', 'How many working days', 'number') : ''}
-      <button class="big in" data-act="fsave">Save and create the Word copy</button><p class="small muted center">It goes on the back of the RFI and is emailed to you, not to Ashington Hill.</p>`;
+      <button class="big in" data-act="fsave">Save and create the Word copy</button><p class="small muted center">It goes on the back of the RFI, same number, and is emailed to you, not to Ashington Hill. It isn't marked as sent until you say so.</p>`;
   }
   const fuTplCached = () => { try { return localStorage.getItem('sm.tpl.followup2'); } catch (e) { return null; } };
   async function ensureFuTemplate() {
     if (fuTplCached() || !navigator.onLine || !S.cfg()) return !!fuTplCached();
     try { const f = await S.call({ action: 'getFile', id: FU_TPL_ID }); localStorage.setItem('sm.tpl.followup2', f.base64); return true; } catch (e) { return false; }
   }
-  // the Word file the sheet goes on the end of: their latest answered copy, or the RFI as we sent it
+  // The Word file the sheet goes on the end of. Best is a copy that already holds their last answer; next best is the RFI, or our last
+  // revision, as we sent it (the sheet quotes the answer in full). Never one with a round missing: then it's the sheet on its own.
   async function rfiBase(r, q) {
-    const rank = (t) => { const m = t.match(/Rev ([A-Z])/); return `${m ? m[1] : ' '}${/ \d+$/.test(t) ? 0 : 1}${/response/.test(t) ? 2 : /sheet/.test(t) ? 1 : 0}`; };
-    const list = T('Files').filter((f) => String(f.record_id) === r.rfi_id && /^RFI (sent|response|Rev [A-Z] (sheet|sent))/.test(f.file_type) && /\.docx$/i.test(f.file_name) && !((f.file_type.match(/Rev ([A-Z])/) || [])[1] >= q.rev))
-      .sort((a, b) => (rank(a.file_type) < rank(b.file_type) ? 1 : -1));
-    const out = [];
-    for (const f of list.slice(0, 4)) { const id = (String(f.drive_link).match(/\/d\/([\w-]+)/) || [])[1]; if (id) { const g = await S.call({ action: 'getFile', id }); const b = b64ToBytes(g.base64); let p = null; try { p = await DOCX.readResponse(b); } catch (e) { p = null; }
-      if (p && p.response && L.nextRev(p.rev) === q.rev) out.push(b); } } // only a copy that already has their last answer in it
-    return out;
+    const revOf = (t) => (t.match(/Rev ([A-Z])/) || [])[1] || ''; const list = T('Files').filter((f) => String(f.record_id) === r.rfi_id && /^RFI (sent|response|full copy|Rev [A-Z] (sheet|sent))/.test(f.file_type) && /\.docx$/i.test(f.file_name) && !(revOf(f.file_type) >= q.rev));
+    const rank = (t) => `${revOf(t) || ' '}${/ \d+$/.test(t) ? 0 : 1}${/full copy/.test(t) ? 3 : /response/.test(t) ? 2 : /reissued|sheet|Rev . sent/.test(t) ? 1 : 0}`;
+    list.sort((a, b) => (rank(a.file_type) < rank(b.file_type) ? 1 : -1));
+    const full = []; const asSent = [];
+    for (const f of list.slice(0, 5)) {
+      const id = (String(f.drive_link).match(/\/d\/([\w-]+)/) || [])[1]; if (!id) continue;
+      const b = b64ToBytes((await S.call({ action: 'getFile', id })).base64); let p = null; try { p = await DOCX.readResponse(b); } catch (e) { continue; }
+      const rev = revOf(f.file_type); const next = L.nextRev(rev) === q.rev;
+      if ((p.response && L.nextRev(p.rev) === q.rev) || (/full copy/.test(f.file_type) && next)) full.push(b);
+      else if (next && !/response/.test(f.file_type)) asSent.push(b);
+    }
+    return full.map((bytes) => ({ bytes, answered: true })).concat(asSent.map((bytes) => ({ bytes, answered: false })));
   }
   async function makeFollowUp(r, q) {
     const past = L.rfiHistory(r); const ans = past.filter((h) => /response/i.test(h.action)).pop();
@@ -692,7 +718,7 @@
     history.push({ rev: q.rev, date_uk: '', action: 'Contract Administrator response to follow-up', by: '' });
     const data = { ...q, rfi_id: r.rfi_id, subject: r.subject || '', raised_by: 'Jack Pinder', raised_uk: dmy(q.raised), due_uk: dmy(q.due), last_uk: ans && ans.date ? dmy(ans.date) : '', last_response: q.last, history };
     let made = null;
-    for (const base of await rfiBase(r, q)) { try { made = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), data, base); } catch (e) { made = null; } if (made && made.joined) break; }
+    for (const base of await rfiBase(r, q)) { try { made = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), data, base.bytes); if (made && made.joined) made.answered = base.answered; } catch (e) { made = null; } if (made && made.joined) break; }
     if (!made || !made.joined) made = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), data);
     return { ...made, name: made.joined ? `${r.rfi_id} Rev ${q.rev} - full RFI to send.docx` : `${r.rfi_id} Rev ${q.rev} continuation sheet.docx` };
   }
@@ -709,12 +735,17 @@
     try { if (await ensureFuTemplate()) d = await makeFollowUp(r, q); } catch (e) { d = null; }
     if (!d) { U = null; openSheet(rfiSheet(id)); toast('Your words are saved, but the Word copy needs signal. Tap Change it, then save again.'); save(); return; }
     await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: d.name, mime: d.blob.type, base64: await blobToB64(d.blob), record_id: id, file_type: `RFI Rev ${q.rev} sheet`, job_code: 'CH',
-      email: true, subject: `${id} Rev ${q.rev} ${r.subject || ''}`.trim(), note: `${id} Rev ${q.rev}, answer needed by ${dmy(q.due)}. ${d.joined ? 'This is the whole RFI with the new sheet at the back.' : 'This is the new sheet only, so send it with the original RFI.'}` }, `Rev ${q.rev} sheet for ${id}`);
+      email: true, subject: `${id} Rev ${q.rev} ${r.subject || ''}`.trim(), note: `${id} Rev ${q.rev}, answer needed by ${dmy(q.due)}. ${d.joined ? `This is the whole RFI with the new sheet at the back.${d.answered ? '' : ' Their last answer came as a separate file. The sheet quotes it in full.'}` : 'This is the new sheet only, so send it with the original RFI.'} Not marked as sent until you tap Mark as sent in the app.` }, `Rev ${q.rev} sheet for ${id}`);
     U = null; openSheet(rfiSheet(id)); toast(d.joined ? `${id} Rev ${q.rev} saved. The full RFI goes to Drive and your email.` : `${id} Rev ${q.rev} saved. It's the new sheet only: there's no Word copy with their last answer to join it to.`); save();
   }
   async function shareFollowUp(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!(await ensureFuTemplate())) { toast('Need signal once to fetch the continuation sheet.'); return; }
-    let d; try { d = await makeFollowUp(r, L.parseJson(r.followup, {})); } catch (e) { toast('Need signal to get the original RFI.'); return; }
+    const q = L.parseJson(r.followup, {}); let d = null;
+    const filed = T('Files').find((f) => f.record_id === id && new RegExp(`^RFI Rev ${q.rev} (sheet|sent)$`).test(f.file_type)); const fid = filed && (String(filed.drive_link).match(/\/d\/([\w-]+)/) || [])[1];
+    try { // the copy in Drive, with anything added to it in Word, unless a newer one is still waiting to upload
+      if (fid && !S.outbox().some((o) => String(o.reason || '') === `Rev ${q.rev} sheet for ${id}`)) d = { blob: new Blob([b64ToBytes((await S.call({ action: 'getFile', id: fid })).base64)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), name: filed.file_name };
+      else d = await makeFollowUp(r, q);
+    } catch (e) { toast('Need signal to get the RFI.'); return; }
     const file = new File([d.blob], d.name, { type: d.blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* cancelled */ } return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(d.blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -723,7 +754,8 @@
     const r = T('RFIs').find((x) => x.rfi_id === id); const q = L.parseJson(r.followup, null); if (!q) return;
     const c = L.responseChanges(r, { rev: q.rev, query: { ...q, raised: today() } }, '', ''); c.followup = JSON.stringify({ ...q, sent: true });
     if (q.cost_effect === 'Yes' && q.cost) c.est_cost_gbp = q.cost; if (q.programme_effect === 'Yes' && q.days) c.est_delay_days = q.days;
-    rfiCols(); S.update('RFIs', id, c, `Rev ${q.rev} sent to Ashington Hill`); closeSheet(); state.rfiSeg = 'out'; toast(`${id} Rev ${q.rev} marked as sent`); save(); trackerSoon(`${id} Rev ${q.rev} sent`);
+    rfiCols(); S.update('RFIs', id, c, `Rev ${q.rev} sent to Ashington Hill`); closeSheet(); state.rfiSeg = 'out';
+    T('Files').filter((f) => f.record_id === id && f.file_type === `RFI Rev ${q.rev} sheet` && !f._pending).forEach((f) => S.update('Files', f.file_id, { file_type: `RFI Rev ${q.rev} sent` }, `Rev ${q.rev} sent`)); toast(`${id} Rev ${q.rev} marked as sent`); save(); trackerSoon(`${id} Rev ${q.rev} sent`);
   }
 
   /* ---------- NCRs ---------- */
@@ -1437,7 +1469,8 @@
     ncrmode: (d) => { const keep = form(); ncrMode = d.m; openSheet(ncrSheet(null, true)); Object.entries(keep).forEach(([k, v]) => { const el = $(`#sheet [name="${k}"]`); if (el && v && !['raised_by', 'issued_to', 'raised_date'].includes(k)) el.value = v; }); },
     ncrfilerem: (d) => { ncrFiles.splice(Number(d.i), 1); addNcrFiles([]); },
     tracker: () => sendTracker(true),
-    trackline: () => $('#trackLine').scrollIntoView({ behavior: 'smooth' }),
+    rtab: (d) => { document.querySelectorAll('#sheet .tabs button').forEach((b) => { const on = b.dataset.k === d.k; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); document.querySelectorAll('#sheet [data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== d.k; }); },
+    msg: (d, el) => { const o = el.classList.toggle('open'); el.setAttribute('aria-expanded', o); el.querySelector('.more').textContent = o ? 'Show less' : 'Read it all'; },
     respuse: (d) => { keepResp(); resp[Number(d.i)].use = !resp[Number(d.i)].use; openSheet(respSheet()); },
     respsave: () => saveResponses(),
     fstart: (d) => startFollowUp(d.id),
@@ -1510,7 +1543,7 @@
     const row = el.matches('.item,.row,.tl.tap') && !el.closest('#sheet') && el.dataset.act !== 'tab';
     if (row) { $('#sheet').classList.add('spot'); el.classList.add('me'); el.parentElement.classList.add('dim'); }
     else if (el.matches('.big,.ghost,.chipbtn,.cta,.micbtn,.iconbtn')) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); }
-    fn(el.dataset);
+    fn(el.dataset, el);
   }
   // Deleting: keep your thumb down until the button fills
   let hold = null; let held = false; let downOn = null;

@@ -237,7 +237,7 @@
       if (el.nodeType !== 1) return;
       if (el.localName === 'p') {
         const m = textOf(el).match(/^(CH-RFI[-_ ]\d{3})\s+Rev\s+([A-Z])\b/);
-        if (m) { out.rfi_id = out.rfi_id || m[1].replace(/[_ ]/g, '-'); out.rev = m[2]; last = null; q = null; box = ''; }
+        if (m && m[2] !== out.rev) { out.rfi_id = out.rfi_id || m[1].replace(/[_ ]/g, '-'); out.rev = m[2]; last = null; q = null; box = ''; }
         return;
       }
       if (el.localName !== 'tbl') return;
@@ -264,9 +264,13 @@
   async function joinSheet(rfiBytes, sheetDoc) {
     const files = await unzip(rfiBytes); const f = files.find((x) => x.name === 'word/document.xml'); if (!f) return null;
     const doc = new DOMParser().parseFromString(dec.decode(f.data).replace(/^\uFEFF/, ''), 'application/xml'); const body = doc.getElementsByTagNameNS(W, 'body')[0];
-    if (!body || !kids(body, 'tbl').some((t) => rowsOf(t).some((r) => /^rfi number/i.test(r[0] || '')))) return null; // not the RFI form
+    const scan = body && kids(body, 'p').filter((x) => x.getElementsByTagNameNS(W, 'drawing').length).length >= 3; // an RFI answered on paper, its pages kept as pictures
+    if (!body || !(scan || kids(body, 'tbl').some((t) => rowsOf(t).some((r) => /^rfi number/i.test(r[0] || ''))))) return null; // not the RFI form
     const end = kids(body, 'sectPr').pop() || null;
-    const p = doc.createElementNS(W, 'w:p'); const r = doc.createElementNS(W, 'w:r'); const br = doc.createElementNS(W, 'w:br'); br.setAttributeNS(W, 'w:type', 'page'); r.appendChild(br); p.appendChild(r); body.insertBefore(p, end);
+    const tail = Array.from(body.childNodes).filter((n) => n.nodeType === 1 && n !== end).pop();
+    if (!(tail && tail.getElementsByTagNameNS(W, 'sectPr').length)) { // a new section already starts a new page
+      const p = doc.createElementNS(W, 'w:p'); const r = doc.createElementNS(W, 'w:r'); const br = doc.createElementNS(W, 'w:br'); br.setAttributeNS(W, 'w:type', 'page'); r.appendChild(br); p.appendChild(r); body.insertBefore(p, end);
+    }
     Array.from(sheetDoc.getElementsByTagNameNS(W, 'body')[0].childNodes).forEach((n) => { if (n.nodeType === 1 && n.localName !== 'sectPr') body.insertBefore(doc.importNode(n, true), end); });
     let xml = new XMLSerializer().serializeToString(doc); if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
     f.data = enc.encode(xml); return zip(files);
