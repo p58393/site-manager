@@ -237,7 +237,7 @@
       if (el.nodeType !== 1) return;
       if (el.localName === 'p') {
         const m = textOf(el).match(/^(CH-RFI[-_ ]\d{3})\s+Rev\s+([A-Z])\b/);
-        if (m) { out.rfi_id = out.rfi_id || m[1].replace(/[_ ]/g, '-'); out.rev = m[2]; last = null; q = null; }
+        if (m) { out.rfi_id = out.rfi_id || m[1].replace(/[_ ]/g, '-'); out.rev = m[2]; last = null; q = null; box = ''; }
         return;
       }
       if (el.localName !== 'tbl') return;
@@ -260,7 +260,18 @@
     out.rfi_id = (out.rfi_id.match(/CH-RFI-\d{3}/) || [''])[0];
     return out;
   }
-  async function fillFollowUp(templateBytes, d) {
+  // the filled sheet, on the end of the RFI it belongs to. Both are on Ashington Hill's letterhead, so the RFI's own header and footer carry on.
+  async function joinSheet(rfiBytes, sheetDoc) {
+    const files = await unzip(rfiBytes); const f = files.find((x) => x.name === 'word/document.xml'); if (!f) return null;
+    const doc = new DOMParser().parseFromString(dec.decode(f.data).replace(/^\uFEFF/, ''), 'application/xml'); const body = doc.getElementsByTagNameNS(W, 'body')[0];
+    if (!body || !kids(body, 'tbl').some((t) => rowsOf(t).some((r) => /^rfi number/i.test(r[0] || '')))) return null; // not the RFI form
+    const end = kids(body, 'sectPr').pop() || null;
+    const p = doc.createElementNS(W, 'w:p'); const r = doc.createElementNS(W, 'w:r'); const br = doc.createElementNS(W, 'w:br'); br.setAttributeNS(W, 'w:type', 'page'); r.appendChild(br); p.appendChild(r); body.insertBefore(p, end);
+    Array.from(sheetDoc.getElementsByTagNameNS(W, 'body')[0].childNodes).forEach((n) => { if (n.nodeType === 1 && n.localName !== 'sectPr') body.insertBefore(doc.importNode(n, true), end); });
+    let xml = new XMLSerializer().serializeToString(doc); if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
+    f.data = enc.encode(xml); return zip(files);
+  }
+  async function fillFollowUp(templateBytes, d, rfiBytes) {
     const files = await unzip(templateBytes);
     const f = files.find((x) => x.name === 'word/document.xml');
     const doc = new DOMParser().parseFromString(dec.decode(f.data).replace(/^\uFEFF/, ''), 'application/xml');
@@ -272,6 +283,7 @@
       ts.slice(from).forEach((t, i) => { t.textContent = i ? '' : text; t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); });
     };
     const box = (starts, text) => { const t = tables.find((x) => head(x).toLowerCase().startsWith(starts)); if (!t) throw new Error('This is not the RFI continuation sheet.'); setCellKeep(doc, kids(kids(t, 'tr')[1], 'tc')[0], text); };
+    const rf = body.getElementsByTagNameNS(W, 'rFonts')[0]; const face = (rf && rf.getAttributeNS(W, 'ascii')) || 'Poppins';
     setPara('CH-RFI-', `${d.rfi_id}  Rev ${d.rev}  ·  ${d.subject}`);
     setPara('This sheet is added', 'This sheet is added to the end of the RFI. The earlier pages are unchanged. It records the Contract Administrator\'s response, the contractor\'s follow-up query and the response to it.');
     setPara('CONTRACT ADMINISTRATOR RESPONSE', `   ${d.last_uk || 'Undated'}`, 1);
@@ -287,12 +299,13 @@
     const cell = (label) => { const r = kids(meta, 'tr').find((x) => textOf(kids(x, 'tc')[0]).toLowerCase().startsWith(label)); return kids(r, 'tc')[1]; };
     setCellKeep(doc, cell('raised by'), `Marshway Contracts Ltd     Name: ${d.raised_by}`); setCellKeep(doc, cell('date raised'), d.raised_uk);
     setCellKeep(doc, cell('ah target'), `${d.due_uk}\nDate needed by Marshway.`); setCellKeep(doc, cell('attachments'), d.attachments || 'None');
-    setOpts(doc, cell('possible cost'), [['None', d.cost_effect === 'None'], ['Possible', d.cost_effect === 'Possible'], [`Yes: £${d.cost_effect === 'Yes' && d.cost ? d.cost : ''}`, d.cost_effect === 'Yes']], 'Arial');
-    setOpts(doc, cell('possible programme'), [['None', d.programme_effect === 'None'], ['Possible', d.programme_effect === 'Possible'], [`Yes: ${d.programme_effect === 'Yes' && d.days ? d.days : '     '} working days`, d.programme_effect === 'Yes']], 'Arial');
+    setOpts(doc, cell('possible cost'), [['None', d.cost_effect === 'None'], ['Possible', d.cost_effect === 'Possible'], [`Yes: £${d.cost_effect === 'Yes' && d.cost ? d.cost : ''}`, d.cost_effect === 'Yes']], face);
+    setOpts(doc, cell('possible programme'), [['None', d.programme_effect === 'None'], ['Possible', d.programme_effect === 'Possible'], [`Yes: ${d.programme_effect === 'Yes' && d.days ? d.days : '     '} working days`, d.programme_effect === 'Yes']], face);
+    if (rfiBytes) { const joined = await joinSheet(rfiBytes, doc); if (joined) return { blob: joined, joined: true }; }
     let xml = new XMLSerializer().serializeToString(doc);
     if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
     f.data = enc.encode(xml);
-    return zip(files);
+    return { blob: await zip(files), joined: false };
   }
 
   const api = { unzip, zip, fillDiary, fillRfi, readResponse, fillFollowUp, crc32 };

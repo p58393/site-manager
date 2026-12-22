@@ -554,7 +554,7 @@
   }
 
   /* ---------- RFI follow-up: Ashington Hill's continuation sheet, Rev A, B, C ... ---------- */
-  const FU_TPL_ID = '1tlClGRafFmD8tAUANnPX3GdwIDCFQJvj';
+  const FU_TPL_ID = '1GfDuDFbJ6rYh1ebLaCE64yEYsxHI0qc9';
   let U = null; let brec = null;
   function listenBox(boxSel, btnSel, put) {
     if (brec) { brec.stop(); return; }
@@ -569,7 +569,7 @@
     if (r.status === 'Draft') return '';
     const q = L.parseJson(r.followup, null);
     if (q && !q.sent) return `<h3>Rev ${esc(q.rev)} follow-up, not sent yet</h3><dl><dd>${esc(q.query)}</dd></dl>
-      <button class="ghost wide" data-act="fshare" data-id="${esc(r.rfi_id)}">${ic('file')}Share the Rev ${esc(q.rev)} sheet</button><button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('hand')}Change it</button><button class="ghost wide" data-act="fsent" data-id="${esc(r.rfi_id)}">${ic('tick')}Mark Rev ${esc(q.rev)} as sent</button>`;
+      <button class="ghost wide" data-act="fshare" data-id="${esc(r.rfi_id)}">${ic('file')}Share the Word copy of Rev ${esc(q.rev)}</button><button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('hand')}Change it</button><button class="ghost wide" data-act="fsent" data-id="${esc(r.rfi_id)}">${ic('tick')}Mark Rev ${esc(q.rev)} as sent</button>`;
     return `${q ? `<h3>Rev ${esc(q.rev)} follow-up, sent</h3><dl><dd>${esc(q.query)}</dd></dl>` : ''}<button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('mic')}Reply on a continuation sheet</button>`;
   }
   function startFollowUp(id) {
@@ -590,19 +590,32 @@
       ${inp('attachments', 'Attachments')}
       <label>Possible cost effect</label>${chips('cost_effect')}${U.cost_effect === 'Yes' ? inp('cost', 'Roughly how much (£)', 'number') : ''}
       <label>Possible programme effect</label>${chips('programme_effect')}${U.programme_effect === 'Yes' ? inp('days', 'How many working days', 'number') : ''}
-      <button class="big in" data-act="fsave">Save and create the Word copy</button><p class="small muted center">It's emailed to you, not to Ashington Hill. Send it with the original RFI.</p>`;
+      <button class="big in" data-act="fsave">Save and create the Word copy</button><p class="small muted center">It goes on the back of the RFI and is emailed to you, not to Ashington Hill.</p>`;
   }
-  const fuTplCached = () => { try { return localStorage.getItem('sm.tpl.followup'); } catch (e) { return null; } };
+  const fuTplCached = () => { try { return localStorage.getItem('sm.tpl.followup2'); } catch (e) { return null; } };
   async function ensureFuTemplate() {
     if (fuTplCached() || !navigator.onLine || !S.cfg()) return !!fuTplCached();
-    try { const f = await S.call({ action: 'getFile', id: FU_TPL_ID }); localStorage.setItem('sm.tpl.followup', f.base64); return true; } catch (e) { return false; }
+    try { const f = await S.call({ action: 'getFile', id: FU_TPL_ID }); localStorage.setItem('sm.tpl.followup2', f.base64); return true; } catch (e) { return false; }
+  }
+  // the Word file the sheet goes on the end of: their latest answered copy, or the RFI as we sent it
+  async function rfiBase(r, q) {
+    const rank = (t) => { const m = t.match(/Rev ([A-Z])/); return `${m ? m[1] : ' '}${/ \d+$/.test(t) ? 0 : 1}${/response/.test(t) ? 2 : /sheet/.test(t) ? 1 : 0}`; };
+    const list = T('Files').filter((f) => String(f.record_id) === r.rfi_id && /^RFI (sent|response|Rev [A-Z] (sheet|sent))/.test(f.file_type) && /\.docx$/i.test(f.file_name) && !((f.file_type.match(/Rev ([A-Z])/) || [])[1] >= q.rev))
+      .sort((a, b) => (rank(a.file_type) < rank(b.file_type) ? 1 : -1));
+    const out = [];
+    for (const f of list.slice(0, 4)) { const id = (String(f.drive_link).match(/\/d\/([\w-]+)/) || [])[1]; if (id) { const g = await S.call({ action: 'getFile', id }); const b = b64ToBytes(g.base64); let p = null; try { p = await DOCX.readResponse(b); } catch (e) { p = null; }
+      if (p && p.response && L.nextRev(p.rev) === q.rev) out.push(b); } } // only a copy that already has their last answer in it
+    return out;
   }
   async function makeFollowUp(r, q) {
     const past = L.rfiHistory(r); const ans = past.filter((h) => /response/i.test(h.action)).pop();
     const history = past.concat([{ rev: q.rev, date: q.raised, action: 'Contractor follow-up query', by: 'Jack Pinder, Marshway Contracts' }]).map((h) => ({ ...h, date_uk: h.date ? dmy(h.date) : 'Undated' }));
     history.push({ rev: q.rev, date_uk: '', action: 'Contract Administrator response to follow-up', by: '' });
-    const blob = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), { ...q, rfi_id: r.rfi_id, subject: r.subject || '', raised_by: 'Jack Pinder', raised_uk: dmy(q.raised), due_uk: dmy(q.due), last_uk: ans && ans.date ? dmy(ans.date) : '', last_response: q.last, history });
-    return { blob, name: `${r.rfi_id} Rev ${q.rev} continuation sheet.docx` };
+    const data = { ...q, rfi_id: r.rfi_id, subject: r.subject || '', raised_by: 'Jack Pinder', raised_uk: dmy(q.raised), due_uk: dmy(q.due), last_uk: ans && ans.date ? dmy(ans.date) : '', last_response: q.last, history };
+    let made = null;
+    for (const base of await rfiBase(r, q)) { try { made = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), data, base); } catch (e) { made = null; } if (made && made.joined) break; }
+    if (!made || !made.joined) made = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), data);
+    return { ...made, name: made.joined ? `${r.rfi_id} Rev ${q.rev} - full RFI to send.docx` : `${r.rfi_id} Rev ${q.rev} continuation sheet.docx` };
   }
   async function saveFollowUp() {
     U.rev = String(U.rev || '').trim().toUpperCase();
@@ -611,16 +624,19 @@
     if (!has(U.due)) { toast('Put in the date you need an answer.'); return; }
     const missing = [!has(U.last) && 'their last response', !has(U.reason) && 'reason and effect', !U.cost_effect && 'cost effect', !U.programme_effect && 'programme effect'].filter(Boolean);
     if (missing.length && !confirm(`Not filled in: ${missing.join(', ')}. Save anyway?`)) return;
-    if (!(await ensureFuTemplate())) { toast('Need signal once to fetch the continuation sheet.'); return; }
-    const { rfi_id: id, ...q } = U; q.sent = false; const r = T('RFIs').find((x) => x.rfi_id === id); const d = await makeFollowUp(r, q);
+    const { rfi_id: id, ...q } = U; q.sent = false; const r = T('RFIs').find((x) => x.rfi_id === id);
     rfiCols(); S.update('RFIs', id, { followup: JSON.stringify(q) }, `Rev ${q.rev} follow-up written in the app`);
+    let d = null; toast('Making the Word copy.');
+    try { if (await ensureFuTemplate()) d = await makeFollowUp(r, q); } catch (e) { d = null; }
+    if (!d) { U = null; openSheet(rfiSheet(id)); toast('Your words are saved, but the Word copy needs signal. Tap Change it, then save again.'); save(); return; }
     await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: d.name, mime: d.blob.type, base64: await blobToB64(d.blob), record_id: id, file_type: `RFI Rev ${q.rev} sheet`, job_code: 'CH',
-      email: true, subject: `${id} Rev ${q.rev} ${r.subject || ''}`.trim(), note: `${id} Rev ${q.rev}, answer needed by ${dmy(q.due)}. Send it with the original RFI.` }, `Rev ${q.rev} sheet for ${id}`);
-    U = null; openSheet(rfiSheet(id)); toast(`${id} Rev ${q.rev} saved. The Word copy goes to Drive and your email.`); save();
+      email: true, subject: `${id} Rev ${q.rev} ${r.subject || ''}`.trim(), note: `${id} Rev ${q.rev}, answer needed by ${dmy(q.due)}. ${d.joined ? 'This is the whole RFI with the new sheet at the back.' : 'This is the new sheet only, so send it with the original RFI.'}` }, `Rev ${q.rev} sheet for ${id}`);
+    U = null; openSheet(rfiSheet(id)); toast(d.joined ? `${id} Rev ${q.rev} saved. The full RFI goes to Drive and your email.` : `${id} Rev ${q.rev} saved. It's the new sheet only: there's no Word copy with their last answer to join it to.`); save();
   }
   async function shareFollowUp(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!(await ensureFuTemplate())) { toast('Need signal once to fetch the continuation sheet.'); return; }
-    const d = await makeFollowUp(r, L.parseJson(r.followup, {})); const file = new File([d.blob], d.name, { type: d.blob.type });
+    let d; try { d = await makeFollowUp(r, L.parseJson(r.followup, {})); } catch (e) { toast('Need signal to get the original RFI.'); return; }
+    const file = new File([d.blob], d.name, { type: d.blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* cancelled */ } return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(d.blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
