@@ -636,8 +636,9 @@
      updates.json only lists Drive file ids. The information itself stays in Jack's Drive and is read through the Database API.
      Each update goes in once, and never over anything that has changed since it was prepared. */
   async function loadUpdates() {
-    let ids; try { ids = await (await fetch('updates.json', { cache: 'no-store' })).json(); } catch (e) { return; }
-    for (const id of Array.isArray(ids) ? ids : []) {
+    // updates2.json is for updates that need this version (NCRs). A phone still running older code never looks there, so it can't half load one and mark it done.
+    const read = async (f) => { try { const x = await (await fetch(f, { cache: 'no-store' })).json(); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+    for (const id of [...await read('updates.json'), ...await read('updates2.json')]) {
       const mark = `UPD-${String(id).slice(0, 12)}`; if ((V().tables.Files || []).some((f) => f.file_id === mark)) continue;
       let u; try { u = JSON.parse(new TextDecoder().decode(b64ToBytes((await S.call({ action: 'getFile', id })).base64))); } catch (e) { continue; } // tries again next sync
       const rows = T('RFIs'); const same = (a, b) => (L.isIso(String(a)) ? L.d10(a) : String(a ?? '')) === String(b ?? '');
