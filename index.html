@@ -58,8 +58,7 @@ header h1{font-size:26px;font-weight:700;margin:0;letter-spacing:-.6px;line-heig
 .band,.hero{background:var(--navy)}
 /* screens slide the way you're going */
 .old{position:fixed;left:0;right:0;z-index:1;pointer-events:none}
-.ir{animation:ir .38s cubic-bezier(.22,.75,.2,1)}.il{animation:il .38s cubic-bezier(.22,.75,.2,1)}.ol{animation:ol .38s cubic-bezier(.22,.75,.2,1) forwards}.or{animation:or .38s cubic-bezier(.22,.75,.2,1) forwards}
-@keyframes ir{from{transform:translateX(100vw)}}@keyframes il{from{transform:translateX(-100vw)}}@keyframes ol{to{transform:translateX(-100vw)}}@keyframes or{to{transform:translateX(100vw)}}
+#main{touch-action:pan-y pinch-zoom}#main,.old{will-change:transform}
 .card{display:block;width:100%;background:var(--card);border-radius:var(--r);padding:18px;margin-bottom:14px;box-shadow:var(--shade);position:relative}
 .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
 h2{font-size:17px;font-weight:650;margin:0;letter-spacing:-.2px;color:var(--title)}
@@ -268,10 +267,20 @@ button.msg:active{transform:translateY(-3px)}
 
 /* photos */
 .photopick input{display:none!important}.photopick{margin-top:0;cursor:pointer}.photopick .ic{width:20px;height:20px}
-.photoadd{padding:12px}.photoadd p{margin:8px 0 0}
+/* the photo check: one small line, a quick look after each photo, and a full-size viewer */
+.phline{display:inline-flex;align-items:center;gap:10px;padding:4px 10px 4px 4px;min-height:44px;color:var(--mute);font-weight:550}.ths{display:flex}.ths img{width:30px;height:30px;border-radius:9px;object-fit:cover;border:2px solid var(--card);margin-left:-10px}.ths img:first-child{margin-left:0}
+#peek{position:fixed;right:18px;bottom:calc(112px + var(--safe-b));z-index:12;width:84px;height:84px;border-radius:18px;overflow:hidden;border:3px solid var(--card);box-shadow:0 12px 24px -8px #0008;animation:pk .28s var(--ease);transition:opacity .28s,transform .28s}#peek.gone{opacity:0;transform:translateY(12px)}
+#peek img{width:100%;height:100%;object-fit:cover;display:block}#peek em{position:absolute;right:5px;bottom:5px;min-width:20px;padding:0 5px;border-radius:10px;background:#000a;color:#fff;font:600 12px/20px Manrope;text-align:center}@keyframes pk{from{opacity:0;transform:translateY(14px)}}
+#view{position:fixed;inset:0;z-index:15;background:#0b0d11;color:#fff;display:flex;flex-direction:column;animation:vin .2s}#view[hidden]{display:none}@keyframes vin{from{opacity:0}}
+.vtop{display:flex;justify-content:space-between;align-items:center;padding:calc(var(--safe-t) + 10px) 16px 10px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}#view .iconbtn{width:44px;height:44px;flex:none;background:#ffffff1c;border-color:#ffffff29;color:#fff}
+.vtrack{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scrollbar-width:none}.vtrack::-webkit-scrollbar{display:none}.vtrack.still{overflow:hidden}
+.vs{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;display:grid;place-items:center;overflow:hidden;min-height:0;height:100%}.vs img{max-width:100%;max-height:100%;min-height:0;display:block}.vs.zoom{overflow:auto;place-items:start}.vs.zoom img{max-width:none;max-height:none;width:280%}
+.vfoot{display:flex;gap:10px;align-items:center;padding:12px 16px calc(14px + var(--safe-b))}.vfoot input{margin:0;flex:1;background:#ffffff1c;color:#fff}.vfoot input::placeholder{color:#c3c8d0}
+.holdpt{display:flex;gap:7px;align-items:flex-start;margin-top:8px;font-weight:650}.holdpt .ic{width:16px;height:16px;margin-top:1px}
+.photoadd{padding:12px}.photoadd #photoCount{margin:8px 0 0}
 .photos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .photo{background:var(--soft);border-radius:12px;overflow:hidden;display:grid}
-.photo img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
+.photo button{display:block}.photo .pmeta button{display:grid}.photo img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
 .pmeta{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 0 10px;font-size:12.5px;color:var(--mute)}
 .photo input{margin:4px 6px 6px;width:auto;font-size:14px;padding:8px 9px;background:var(--card)}
 .mtd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 14px}.mtd div{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center}.mtd b{display:block;font-size:1.15rem}.mtd span{font-size:.75rem;color:var(--mute)}.weeks em{font-style:normal;opacity:.7;font-size:.8em}h2.mt{margin-top:22px}
@@ -293,6 +302,7 @@ button.msg:active{transform:translateY(-3px)}
   <button data-act="tab" data-tab="ncrs" data-icon="ncr">NCRs</button>
   <button data-act="tab" data-tab="diary" data-icon="diary">Diary</button>
 </nav>
+<div id="view" role="dialog" aria-label="Photos" hidden></div>
 <div id="sheet"><div class="panel"><div class="grab"><button data-act="close" aria-label="Close"></button></div><div class="body"></div></div></div>
 <div id="toast" role="status"></div>
 <script src="logic.js"></script>

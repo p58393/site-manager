@@ -5,7 +5,7 @@
   const esc = (v) => String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => L.isoDate(new Date());
   const nowHM = () => L.hhmm(new Date());
-  const state = { tab: 'today', rfiSeg: 'out', ncrSeg: 'open', syncing: false, msg: '', logDay: null, pickJob: 'CH', clk: null };
+  const state = { tab: 'today', rfiSeg: 'out', ncrSeg: 'us', syncing: false, msg: '', logDay: null, pickJob: 'CH', clk: null };
 
   /* ---------- icons: drawn here, 24px grid, stroke follows text colour ---------- */
   const P = {
@@ -26,6 +26,7 @@
     tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.3"/>',
     lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
+    bin: '<path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5"/>',
     sync: '<path d="M19 12a7 7 0 0 1-12.2 4.7M5 12a7 7 0 0 1 12.2-4.7"/><path d="M17.5 3.5v4h-4M6.5 20.5v-4h4"/>',
   };
   const ic = (n, cls) => `<svg class="ic${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -147,13 +148,14 @@
     const tl = T('TimeLog'); const gp = T('Gaps'); const t = today();
     const st = L.onSite(tl); const ds = L.days(tl, gp); const td = ds.find((d) => d.date === t); const wk = L.week(ds); const fin = L.finishes(tl)[t];
     const rfis = T('RFIs'); const od = rfis.filter((r) => L.rfiOverdue(r)); const drafts = rfis.filter(L.rfiIsDraft);
-    const ncrs = T('NCRs').filter((n) => n.status !== 'Closed' && L.isIso(String(n.target_date))).sort((a, b) => (a.target_date < b.target_date ? -1 : 1));
+    const due = (n) => (n.next_date ? L.d10(n.next_date) : !n.repaired_date && L.isIso(String(n.target_date)) ? L.d10(n.target_date) : '');
+    const ncrs = T('NCRs').filter((n) => n.status !== 'Closed' && due(n)).sort((a, b) => (due(a) < due(b) ? -1 : 1));
     const attn = [];
     if (drafts.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="draft"><span class="ico amber">${ic('rfi')}</span><span>${drafts.length} RFI draft${drafts.length > 1 ? 's' : ''} to review</span>${ic('chev', 'dim')}</button>`);
     if (od.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="out"><span class="ico red">${ic('rfi')}</span><span>${od.length} RFI${od.length > 1 ? 's' : ''} past due, no answer</span>${ic('chev', 'dim')}</button>`);
     const more = rfis.filter(L.rfiMoreInfo);
     if (more.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="more"><span class="ico amber">${ic('rfi')}</span><span>${more.length} RFI${more.length > 1 ? 's' : ''} waiting on our reply</span>${ic('chev', 'dim')}</button>`);
-    ncrs.slice(0, 2).forEach((n) => attn.push(`<button class="row" data-act="ncr" data-id="${esc(n.ncr_id)}"><span class="ico ${L.ncrOverdue(n) ? 'red' : 'amber'}">${ic('ncr')}</span><span>${esc(n.ncr_id)} to be put right by ${esc(dmy(n.target_date))}</span>${ic('chev', 'dim')}</button>`));
+    ncrs.slice(0, 2).forEach((n) => attn.push(`<button class="row" data-act="ncr" data-id="${esc(n.ncr_id)}"><span class="ico ${due(n) < t ? 'red' : 'amber'}">${ic('ncr')}</span><span>${n.next_date ? `${esc(n.ncr_id)} next step due ${esc(dmy(n.next_date))}` : `${esc(n.ncr_id)} to be put right by ${esc(dmy(n.target_date))}`}</span>${ic('chev', 'dim')}</button>`));
     const jobChips = jobs().map((j) => `<button class="${state.pickJob === j.job_code ? 'on' : ''}" data-act="pickjob" data-job="${esc(j.job_code)}">${esc(j.name || j.job_code)}</button>`).join('');
     const paid = td && td.hours !== null ? td.hours : 0;
     return `
@@ -299,6 +301,8 @@
   }
   const FACTS = [['reason_and_effect', 'Reason and effect'], ['proposed_solution', 'Proposed solution'], ['reference', 'Reference'], ['attachments', 'Attachments'], ['category', 'Category'], ['priority', 'Priority'], ['raised_date', 'Raised'], ['due_date', 'Answer needed by'], ['needed_date', 'Needed on site'], ['raised_by', 'Raised by'], ['sent_to', 'Sent to'], ['copied_to', 'Copied to'], ['cost_effect', 'Cost effect'], ['est_cost_gbp', 'Estimated cost (£)'], ['programme_effect', 'Programme effect'], ['est_delay_days', 'Delay (working days)'], ['responded_by', 'Responded by'], ['input_from', 'Input from'], ['instruction', 'Instruction to follow'], ['instruction_ref', 'Instruction ref'], ['notes', 'Notes']];
   const fold = (id, title, body) => `<details class="fold" id="${id}"><summary>${title}${ic('chev', 'dim')}</summary><div>${body}</div></details>`;
+  const tabs = (files) => `<div class="seg tabs" role="tablist">${[['replies', 'Replies', 0], ['details', 'Details', 0], ['files', 'Files', files]].map(([k, n, c], i) => `<button role="tab" class="${i ? '' : 'on'}" aria-selected="${!i}" data-act="rtab" data-k="${k}">${n}${c ? `<em>${c}</em>` : ''}</button>`).join('')}</div>`;
+  const facts = (r, list) => `<dl class="facts">${list.filter(([k]) => has(r[k])).map(([k, n]) => `<div${String(r[k]).length > 20 ? ' class="wide"' : ''}><dt>${n}</dt><dd>${esc(L.isIso(String(r[k])) ? dmy(r[k]) : r[k])}</dd></div>`).join('')}</dl>`;
   function rfiSheet(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!r) return '<p>Not found.</p>';
     const draft = r.status === 'Draft'; const them = L.rfiTurn(r) === 'them'; const rid = esc(r.rfi_id); const nf = T('Files').filter((f) => String(f.record_id) === r.rfi_id).length;
@@ -306,9 +310,9 @@
     return `<p class="eyebrow">${rid}${r.rev ? ` Rev ${esc(r.rev)}` : ''} ${chip(r.status, statusKind(r.status))}</p><h2>${esc(r.subject)}</h2>
       ${followUpPart(r)}${them ? addResp : ''}
       ${draft ? `<button class="big in" data-act="rshare" data-id="${rid}">Share the Word copy</button><button class="ghost wide" data-act="rsent" data-id="${rid}">Mark as sent</button><button class="ghost wide" data-act="rstartid" data-id="${rid}">${ic('hand')}Go through the form again</button>` : ''}
-      <div class="seg tabs" role="tablist">${[['replies', 'Replies', 0], ['details', 'Details', 0], ['files', 'Files', nf]].map(([k, n, c], i) => `<button role="tab" class="${i ? '' : 'on'}" aria-selected="${!i}" data-act="rtab" data-k="${k}">${n}${c ? `<em>${c}</em>` : ''}</button>`).join('')}</div>
+      ${tabs(nf)}
       <div data-pane="replies">${rounds(r)}</div>
-      <div data-pane="details" hidden><dl class="facts">${FACTS.filter(([k]) => has(r[k])).map(([k, n]) => `<div${String(r[k]).length > 20 ? ' class="wide"' : ''}><dt>${n}</dt><dd>${esc(L.isIso(String(r[k])) ? dmy(r[k]) : r[k])}</dd></div>`).join('')}</dl>
+      <div data-pane="details" hidden>${facts(r, FACTS)}
         <div class="folds">${fold('foldLine', draft ? 'Change the wording' : 'Change the tracker line', trackLine(r))}
         ${fold('foldDel', 'Delete this RFI', `<p class="small muted">${draft ? `Deleting frees ${rid} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${rid} is used again for your next RFI. If Ashington Hill already has it, tell them it's withdrawn so the number isn't confused later.`}</p><button class="ghost wide danger" data-hold data-act="delrfi" data-id="${rid}">Hold to delete this RFI</button>`)}</div></div>
       <div data-pane="files" hidden>${fileLinks(r.rfi_id)}${them ? '' : addResp}${draft ? '' : `<button class="ghost wide" data-act="rshare" data-id="${rid}">${ic('file')}Share the first RFI</button>`}</div>`;
@@ -569,10 +573,11 @@
 
   /* ---------- RFI responses: read off Ashington Hill's Word files, checked by Jack, then onto the tracker ---------- */
   const RFI_COLS = ['attachments', 'copied_to', 'rev', 'response_text', 'response_summary', 'responded_by', 'input_from', 'instruction', 'instruction_ref', 'needed_date', 'followup', 'history'];
-  function rfiCols() { // the Database gets the extra columns once, before anything is written to them
-    const row = (S.raw().tables.RFIs || [])[0] || {}; const missing = RFI_COLS.filter((c) => !(c in row));
-    if (missing.length && !S.outbox().some((o) => o.body && o.body.action === 'addColumns' && missing.every((c) => o.body.columns.includes(c)))) S.queueCall({ action: 'addColumns', table: 'RFIs', columns: missing }, 'RFI response fields');
+  function addCols(table, cols, why) { // the Database gets the extra columns once, before anything is written to them
+    const row = (S.raw().tables[table] || [])[0] || {}; const missing = cols.filter((c) => !(c in row));
+    if (missing.length && !S.outbox().some((o) => o.body && o.body.action === 'addColumns' && o.body.table === table && missing.every((c) => o.body.columns.includes(c)))) S.queueCall({ action: 'addColumns', table, columns: missing }, why);
   }
+  const rfiCols = () => addCols('RFIs', RFI_COLS, 'RFI response fields');
   let resp = [];
   async function readResponses(files, onlyId) {
     if (!files.length) return;
@@ -637,12 +642,16 @@
       let u; try { u = JSON.parse(new TextDecoder().decode(b64ToBytes((await S.call({ action: 'getFile', id })).base64))); } catch (e) { continue; } // tries again next sync
       const rows = T('RFIs'); const same = (a, b) => (L.isIso(String(a)) ? L.d10(a) : String(a ?? '')) === String(b ?? '');
       const go = (u.rfis || []).filter((x) => { const r = rows.find((y) => y.rfi_id === x.id); return r && Object.entries(x.was || {}).every(([k, v]) => same(r[k], v)); });
+      const ncrRows = V().tables.NCRs || []; const ncrGo = (u.ncrs || []).filter((x) => { const n = ncrRows.find((y) => y.ncr_id === x.id); return x.add ? !n : n && n.removed !== 'Yes' && Object.entries(x.was || {}).every(([k, v]) => same(n[k], v)); });
       const have = T('Files'); const files = (u.files || []).filter((f) => /^https:\/\/drive\.google\.com\//.test(f.drive_link) && !have.some((h) => h.file_id === f.file_id || (h.record_id === f.record_id && h.file_name === f.file_name)));
       S.append('Files', { file_id: mark, job_code: 'CH', record_id: 'APP-UPDATE', file_type: 'App update', file_name: u.what || 'Update', drive_link: `https://drive.google.com/file/d/${id}/view`, added_date: today() }, 'Update loaded');
       if (go.length) rfiCols();
       go.forEach((x) => S.update('RFIs', x.id, x.changes, u.what || 'Update loaded'));
+      if (ncrGo.length) addCols('NCRs', NCR_COLS, 'NCR next step fields');
+      ncrGo.forEach((x) => (x.add ? S.append('NCRs', { ...x.add, ncr_id: x.id }, u.what || 'Update loaded') : S.update('NCRs', x.id, x.changes, u.what || 'Update loaded')));
       files.forEach((f) => S.append('Files', f, u.what || 'Update loaded'));
       if (go.length) { await sendTracker(false, u.what || 'RFIs updated'); toast('RFIs brought up to date. Keep the app open until it says synced.'); }
+      else if (ncrGo.length) toast('NCRs brought up to date.');
       save();
     }
   }
@@ -670,16 +679,19 @@
     if (turn === 'us') return `${line('Our turn', 'They\'ve answered, but it isn\'t finished.')}${reply('big in')}`;
     return `${line(r.status === 'Withdrawn' ? 'Withdrawn' : 'Finished', 'A reply opens it again under the same number.')}${reply('ghost wide')}`;
   }
-  function rounds(r) { // every round of the RFI as a conversation, oldest first. Long ones open with a tap.
+  function rounds(r) { // every round of the RFI as a conversation, oldest first
     const h = L.rfiHistory(r); const turn = L.rfiTurn(r); const q = L.parseJson(r.followup, null); const isAns = (x) => /response/i.test(x.action);
     const lastAns = h.filter(isAns).pop(); const lastAsk = h.filter((x) => !isAns(x)).pop();
     const rows = h.map((x) => ({ them: isAns(x), who: isAns(x) ? 'Ashington Hill' : 'Us', rev: x.rev, d: x.date ? dmy(x.date) : 'no date',
       text: x.text || (x === lastAns && (x.rev || '') === (r.rev || '') ? (r.response_text || r.response_summary) : !isAns(x) && !x.rev ? r.question : x === lastAsk && q && q.sent && q.rev === x.rev ? q.query : '') }));
     if (r.status === 'Draft') rows[0].d = 'draft';
     if (turn === 'reply') rows.push({ who: 'Us', rev: q.rev, d: 'not sent yet', text: q.query, wait: true });
+    return bubbles(rows);
+  }
+  function bubbles(rows) { // long ones open with a tap
     return `<div class="talk">${rows.map((x) => { const t = String(x.text || ''); const long = t.length > 150 || t.split('\n').length > 3;
-      const top = `<span class="by"><b>${x.who}</b>${x.rev ? ` Rev ${esc(x.rev)}` : ''} · ${esc(x.d)}</span>`; const cls = `msg ${x.them ? 'them' : 'us'}${x.wait ? ' wait' : ''}`;
-      return long ? `<button class="${cls}" data-act="msg" aria-expanded="false">${top}<span class="tx">${esc(t)}</span><span class="more">Read it all</span></button>` : `<div class="${cls}">${top}<span class="tx">${t ? esc(t) : 'The wording is in the Word copy.'}</span></div>`; }).join('')}</div>`;
+      const top = `<span class="by"><b>${x.who}</b>${x.rev ? ` Rev ${esc(x.rev)}` : ''}${x.what ? ` · ${esc(x.what)}` : ''} · ${esc(x.d)}</span>`; const cls = `msg ${x.them ? 'them' : 'us'}${x.wait ? ' wait' : ''}`;
+      return long ? `<button class="${cls}" data-act="msg" aria-expanded="false">${top}<span class="tx">${esc(t)}</span><span class="more">Read it all</span></button>` : `<div class="${cls}">${top}<span class="tx">${t ? esc(t) : x.none || 'The wording is in the Word copy.'}</span></div>`; }).join('')}</div>`;
   }
   function startFollowUp(id) {
     const r = T('RFIs').find((x) => x.rfi_id === id); const q = L.parseJson(r.followup, null);
@@ -769,16 +781,22 @@
   }
 
   /* ---------- NCRs ---------- */
+  const ncrSegs = { us: ['Our turn', (n) => L.ncrTurn(n) === 'us'], them: ['With them', (n) => L.ncrTurn(n) === 'them'], closed: ['Closed', (n) => L.ncrTurn(n) === 'done'] };
+  function ncrLine(n) { // the small print in the list
+    if (n.status === 'Closed') return n.closed_date ? `closed ${esc(dmy(n.closed_date))}` : 'closed';
+    if (L.ncrOverdue(n)) return `<span class="red">Overdue</span> · put right by ${esc(dmy(n.target_date))}`;
+    if (n.repaired_date) return `repairs done ${esc(dmy(n.repaired_date))}, not signed off`;
+    if (n.target_date) return `put right by ${esc(dmy(n.target_date))}`;
+    return n.raised_date ? `raised ${esc(dmy(n.raised_date))}` : n.found_date ? `found ${esc(dmy(n.found_date))}` : 'no date';
+  }
   function ncrs_() {
-    const all = T('NCRs').sort((a, b) => (a.ncr_id < b.ncr_id ? 1 : -1));
-    const isOpen = (n) => n.status !== 'Closed';
-    const rows = all.filter((n) => (state.ncrSeg === 'open' ? isOpen(n) : !isOpen(n)));
-    return `<div class="seg"><button class="${state.ncrSeg === 'open' ? 'on' : ''}" data-act="ncrseg" data-seg="open">Open<em>${all.filter(isOpen).length}</em></button><button class="${state.ncrSeg === 'closed' ? 'on' : ''}" data-act="ncrseg" data-seg="closed">Closed out<em>${all.filter((n) => !isOpen(n)).length}</em></button></div>
+    const all = T('NCRs').sort((a, b) => (a.ncr_id < b.ncr_id ? 1 : -1)); const rows = all.filter(ncrSegs[state.ncrSeg][1]);
+    return `<div class="seg">${Object.entries(ncrSegs).map(([k, [n, fn]]) => `<button class="${state.ncrSeg === k ? 'on' : ''}" data-act="ncrseg" data-seg="${k}">${n}<em>${all.filter(fn).length}</em></button>`).join('')}</div>
       <button class="big add" data-act="newncr">${ic('plus')}New NCR</button>
-      <section class="card list">${rows.map((n) => `<button class="item" data-act="ncr" data-id="${esc(n.ncr_id)}">
+      <section class="card list">${rows.map((n) => { const urgent = n.priority === 'Urgent' && n.status !== 'Closed'; return `<button class="item" data-act="ncr" data-id="${esc(n.ncr_id)}">
         <span class="main"><span class="id">${esc(n.ncr_id.replace(/^CH-/, ''))}</span><b>${esc(n.location || n.description || '')}</b>
-        <small>${isOpen(n) && n.target_date ? `${L.ncrOverdue(n) ? '<span class="red">Overdue</span> · ' : ''}put right by ${esc(dmy(n.target_date))}` : n.closed_date ? `closed ${esc(dmy(n.closed_date))}` : `raised ${esc(dmy(n.raised_date || n.found_date))}`}${n._pending ? ' · not sent yet' : ''}</small></span>
-        ${chip(n.priority === 'Urgent' && isOpen(n) ? 'Urgent' : n.status, n.priority === 'Urgent' && isOpen(n) ? 'red' : statusKind(n.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
+        <small>${ncrLine(n)}${n._pending ? ' · not sent yet' : ''}</small></span>
+        ${chip(urgent ? 'Urgent' : n.status, urgent ? 'red' : statusKind(n.status))}</button>`; }).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
 `;
   }
   const NCR_FOLDER_ID = '1IAn1PRkA2786XMRTmaMfxyHf1sZQRxMC';
@@ -792,32 +810,81 @@
     return `<label class="drop" id="ncrDrop">${ic('file')}<span><b>${esc(label)}</b><small>PDF, Word or photo. On a computer you can drag it here.</small></span><input type="file" accept="${ACCEPT}" multiple data-ncrfile="1"></label>
       <div id="ncrFileList">${ncrFileList()}</div>`;
   }
+  const NCR_COLS = ['waiting_on', 'next_step', 'next_date', 'hold_point', 'repaired_date', 'instruction_ref', 'history'];
+  const NCR_FACTS = [['ref_on_form', 'Their ref'], ['raised_date', 'Raised'], ['found_date', 'Found'], ['target_date', 'Put right by'], ['repaired_date', 'Repairs reported done'], ['closed_date', 'Closed'], ['priority', 'Priority'], ['raised_by', 'Raised by'], ['issued_to', 'Issued to'], ['instruction_ref', 'Instructions'], ['corrective_action', 'What they want done'], ['notes', 'Notes']];
+  function saveNcr(id, c, why) { if (NCR_COLS.some((k) => k in c)) addCols('NCRs', NCR_COLS, 'NCR next step fields'); S.update('NCRs', id, c, why); }
+  function ncrTalk(n) { // the whole story, oldest first
+    const them = L.ncrIsOurs(n) ? (n.issued_to || 'Them') : 'Ashington Hill';
+    return bubbles(L.ncrHistory(n).map((x) => ({ them: x.who !== 'Us', who: x.who === 'Them' ? them : x.who, what: x.what, d: x.date ? dmy(x.date) : 'no date', text: x.text, none: 'See the Files tab.' })));
+  }
+  function ncrPart(n) { // whose turn it is, and the one thing to do next
+    const turn = L.ncrTurn(n); const id = esc(n.ncr_id); const ours = L.ncrIsOurs(n); const who = n.waiting_on && n.waiting_on !== 'Us' ? n.waiting_on : (n.issued_to || 'them');
+    const box = (t, s2) => `<div class="turn ${turn}"><b>${esc(t)}</b><small>${s2}</small>${n.hold_point && turn !== 'done' ? `<small class="holdpt">${ic('lock')}<span>${esc(n.hold_point)}</span></small>` : ''}</div>`;
+    const drop = (kind, t, s2) => `<label class="drop">${ic('file')}<span><b>${t}</b><small>${s2}</small></span><input type="file" accept="${ACCEPT}" multiple data-ncrgot="${kind}" data-id="${id}"></label>`;
+    const by = n.next_date ? ` By ${esc(dmy(n.next_date))}.` : '';
+    if (turn === 'done') return box('Closed', n.closed_date ? `Closed ${esc(dmy(n.closed_date))}.` : 'Closed.');
+    if (turn === 'us') return `${box('Our turn', `${esc(n.next_step || (n.repaired_date ? 'Tell them it\'s ready to inspect.' : 'Put it right.'))}${by || (!n.repaired_date && n.target_date && !n.next_step ? ` By ${esc(dmy(n.target_date))}.` : '')}`)}
+      ${n.repaired_date ? `<button class="big in" data-act="ncrtold" data-id="${id}">${ic('tick')}I've told them it's ready to inspect</button>` : `<button class="big in" data-act="ncrdone" data-id="${id}">${ic('tick')}The work is done</button>${n.next_step ? `<button class="ghost wide" data-act="ncrstep" data-id="${id}">That step's done, the work isn't</button>` : ''}`}`;
+    const eng = /engineer|partnership/i.test(who);
+    return `${box(`With ${who}`, `${esc(n.next_step || (ours ? 'Waiting for them to put it right.' : 'Waiting for them to inspect it and accept it in writing.'))}${by}`)}
+      ${eng ? drop('engineer', 'Add the engineer\'s reply', 'It\'s filed here and becomes our turn') : drop('close', ours ? 'Add the proof it\'s put right' : 'Add their written sign-off', 'It\'s filed here and the NCR closes')}
+      ${eng ? '' : `<button class="ghost wide" data-act="ncrback" data-id="${id}">${ours ? 'Take it back to our turn' : 'They want more doing'}</button>`}`;
+  }
+  function ncrEdit(n) {
+    const v = (k) => esc(L.isIso(String(n[k])) ? L.d10(n[k]) : n[k]); const waits = ['', 'Us', 'Ashington Hill', 'AW Partnership (engineer)'];
+    return `<label>Where <input name="location" value="${v('location')}"></label>
+      <label>What's wrong <textarea name="description" rows="5">${v('description')}</textarea></label>
+      <label>What they want done <textarea name="corrective_action" rows="3">${v('corrective_action')}</textarea></label>
+      <label>Whose turn <select name="waiting_on">${opts(waits.includes(n.waiting_on || '') ? waits : waits.concat(n.waiting_on), n.waiting_on || '')}</select></label>
+      <label>Next step <textarea name="next_step" rows="2">${v('next_step')}</textarea></label>
+      <label>Not allowed until it's signed off <input name="hold_point" value="${v('hold_point')}" placeholder="e.g. No plastering under this roof"></label>
+      <div class="two"><label>Next step by <input type="date" name="next_date" value="${v('next_date')}"></label><label>Put right by <input type="date" name="target_date" value="${v('target_date')}"></label></div>
+      <div class="two"><label>Repairs done on <input type="date" name="repaired_date" value="${v('repaired_date')}"></label><label>Closed on <input type="date" name="closed_date" value="${v('closed_date')}"></label></div>
+      <div class="two"><label>Priority <select name="priority">${opts([''].concat(listOf('Priority', ['Standard', 'Urgent'])), n.priority || '')}</select></label>
+      <label>Status <select name="status">${opts(listOf('NCR status', ['Open', 'Action in progress', 'Closed']), n.status)}</select></label></div>
+      <label>Instructions <input name="instruction_ref" value="${v('instruction_ref')}"></label>
+      <label>Notes <textarea name="notes" rows="3">${v('notes')}</textarea></label>
+      <button class="big in" data-act="savencr" data-id="${esc(n.ncr_id)}">Save</button>`;
+  }
+  function ncrView(n) {
+    const id = esc(n.ncr_id); const nf = T('Files').filter((f) => String(f.record_id) === n.ncr_id).length;
+    return `<p class="eyebrow">${id} ${chip(n.status, statusKind(n.status))}${n.priority === 'Urgent' && n.status !== 'Closed' ? chip('Urgent', 'red') : ''}</p><h2>${esc(n.location || 'NCR')}</h2>
+      ${ncrPart(n)}${tabs(nf)}
+      <div data-pane="replies">${ncrTalk(n)}<div class="folds">${fold('foldSaid', 'Add something said or sent', `<div class="two"><label>Who <select id="nsWho">${opts(['Us', L.ncrIsOurs(n) ? (n.issued_to || 'Them') : 'Ashington Hill', 'AW Partnership (engineer)'], 'Us')}</select></label><label>Date <input type="date" id="nsDate" value="${esc(today())}"></label></div>
+        <label>What they or we said <textarea id="nsText" rows="4"></textarea></label><button class="big in" data-act="ncrsaid" data-id="${id}">Add it</button>`)}</div></div>
+      <div data-pane="details" hidden>${facts(n, NCR_FACTS)}<div class="folds">${fold('foldNcr', 'Change this NCR', ncrEdit(n))}</div></div>
+      <div data-pane="files" hidden>${fileLinks(n.ncr_id)}${ncrDrop('Add a file')}<button class="ghost wide" data-act="savencr" data-id="${id}">Save the files</button></div>`;
+  }
   function ncrSheet(id, keepFiles) {
     if (!keepFiles) ncrFiles = [];
-    const n = id ? T('NCRs').find((x) => x.ncr_id === id) : null;
-    const v = (k) => esc(n ? (L.isIso(String(n[k])) ? L.d10(n[k]) : n[k]) : '');
-    const rec = !n && ncrMode === 'received';
-    const head = n ? `<p class="eyebrow">${esc(n.ncr_id)}${n.ref_on_form ? ` · their ref ${esc(n.ref_on_form)}` : ''}</p>
-      <h2>${esc(n.location || 'NCR')}</h2>
-      <p class="small muted">Raised ${esc(dmy(n.raised_date || n.found_date))}${n.raised_by ? ` by ${esc(n.raised_by)}` : ''}${n.issued_to ? ` · issued to ${esc(n.issued_to)}` : ''}</p>`
-      : `<p class="eyebrow">New NCR · ${esc(S.nextNumber('NCRs', 'CH'))}</p>
+    const old = id ? T('NCRs').find((x) => x.ncr_id === id) : null; if (old) return ncrView(old);
+    const rec = ncrMode === 'received';
+    return `<p class="eyebrow">New NCR · ${esc(S.nextNumber('NCRs', 'CH'))}</p>
       <div class="seg"><button class="${rec ? 'on' : ''}" data-act="ncrmode" data-m="received">I've received one</button><button class="${rec ? '' : 'on'}" data-act="ncrmode" data-m="raising">I'm raising one</button></div>
       <input type="hidden" name="job_code" value="CH">
       ${rec ? `${ncrDrop('Attach the NCR you were sent')}
       <div class="two"><label>Raised by <input name="raised_by" value="${esc(NCR_FROM)}"></label><label>Their ref <input name="ref_on_form" placeholder="e.g. CH-NCR-RF-003"></label></div>
       <div class="two"><label>Date on the NCR <input type="date" name="raised_date" value="${esc(today())}"></label><label>Issued to <input name="issued_to" value="Marshway Contracts Ltd"></label></div>`
-      : `<div class="two"><label>Issued to <input name="issued_to"></label><label>Ref on form <input name="ref_on_form" placeholder="If it has one"></label></div>`}`;
-    return `${head}
-      <label>Where <input name="location" value="${v('location')}"></label>
-      <label>What's wrong <textarea name="description" rows="5">${v('description')}</textarea></label>
-      <label>${rec ? 'What they want done' : 'Put right by doing'} <textarea name="corrective_action" rows="3">${v('corrective_action')}</textarea></label>
-      <div class="two"><label>Priority <select name="priority">${opts(listOf('Priority', ['Standard', 'Urgent']), n ? n.priority : 'Standard')}</select></label>
-      <label>Status <select name="status">${opts(listOf('NCR status', ['Open', 'Action in progress', 'Closed']), n ? n.status : 'Open')}</select></label></div>
-      <div class="two"><label>Put right by <input type="date" name="target_date" value="${v('target_date')}"></label>
-      <label>Closed on <input type="date" name="closed_date" value="${v('closed_date')}"></label></div>
-      <label>Notes <textarea name="notes" rows="3">${v('notes')}</textarea></label>
-      ${n ? `<h3>Files</h3>${fileLinks(n.ncr_id)}${ncrDrop('Add a file (close-out photos, their reply…)')}` : (rec ? '' : ncrDrop('Attach photos or a file (optional)'))}
-      <button class="big in" data-act="savencr" data-id="${esc(id || '')}">Save</button>`;
+    : `<div class="two"><label>Issued to <input name="issued_to"></label><label>Ref on form <input name="ref_on_form" placeholder="If it has one"></label></div>`}
+      <label>Where <input name="location"></label>
+      <label>What's wrong <textarea name="description" rows="5"></textarea></label>
+      <label>${rec ? 'What they want done' : 'Put right by doing'} <textarea name="corrective_action" rows="3"></textarea></label>
+      <div class="two"><label>Priority <select name="priority">${opts(listOf('Priority', ['Standard', 'Urgent']), 'Standard')}</select></label>
+      <label>Put right by <input type="date" name="target_date"></label></div>
+      <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      ${rec ? '' : ncrDrop('Attach photos or a file (optional)')}
+      <button class="big in" data-act="savencr" data-id="">Save</button>`;
+  }
+  function ncrSaid(id, who, date, text, more) { // one more line in the story, plus anything that changes with it
+    const n = T('NCRs').find((x) => x.ncr_id === id);
+    saveNcr(id, { history: JSON.stringify(L.ncrHistory(n).concat({ who, date, text })), ...more }, 'Added in the app');
+  }
+  async function ncrGot(input) { // their sign-off closes it, the engineer's reply hands it back to us
+    const id = input.dataset.id; const kind = input.dataset.ncrgot; const files = Array.from(input.files || []); input.value = ''; if (!files.length) return;
+    if (kind === 'close') saveNcr(id, { status: 'Closed', closed_date: today(), waiting_on: '', next_step: '', next_date: '' }, 'Closed with their sign-off');
+    else ncrSaid(id, 'AW Partnership (engineer)', today(), 'Replied. See the Files tab.', { waiting_on: 'Us', next_step: 'Read the engineer\'s reply and do what it says.', next_date: '' });
+    await queueNcrFiles(id, kind === 'close' ? 'NCR close-out' : 'Engineer\'s reply', files);
+    openSheet(ncrSheet(id)); toast(kind === 'close' ? 'Closed today. If their sign-off has another date, change it in Details.' : 'Filed. It\'s our turn now.'); save();
   }
   function addNcrFiles(list) {
     Array.from(list || []).forEach((f) => { if (f && f.size) ncrFiles.push(f); });
@@ -834,7 +901,7 @@
       const base = String(f.name || '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9 .\-_]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50);
       const name = `${ncrId} ${String(k).padStart(2, '0')}${base ? ` ${base}` : ''}.${ext}`;
       await S.queueCall({ action: 'saveFile', folderId: NCR_FOLDER_ID, name, mime: blob.type || 'application/octet-stream', base64: await blobToB64(blob),
-        record_id: ncrId, file_type: k === 1 ? label : `${label} ${k}`, job_code: 'CH' }, `${ncrId} file ${k}`);
+        record_id: ncrId, file_type: k === 1 || label !== 'NCR' ? label : `${label} ${k}`, job_code: 'CH' }, `${ncrId} file ${k}`);
     }
   }
 
@@ -1006,18 +1073,45 @@
     photoUrls.forEach((u) => URL.revokeObjectURL(u)); photoUrls = [];
     if (D && D.date === date) { D._pc = list.length; saveDraft(); }
     g.innerHTML = list.length ? `<div class="photos">${list.map((p, i) => { const u = URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' })); photoUrls.push(u);
-      return `<div class="photo"><img src="${u}" alt="Photo ${i + 1}"><div class="pmeta"><span>${i + 1}${p.at ? ` · ${esc(p.at)}` : ''}</span>
+      return `<div class="photo"><button data-act="phview" data-date="${esc(date)}" data-id="${esc(p.id)}" aria-label="See photo ${i + 1} full size"><img src="${u}" alt=""></button><div class="pmeta"><span>${i + 1}${p.at ? ` · ${esc(p.at)}` : ''}</span>
         <button class="iconbtn sm" data-hold data-act="phrem" data-id="${esc(p.id)}" aria-label="Remove photo">${ic('close')}</button></div>
         <input data-pc="${esc(p.id)}" value="${esc(p.caption)}" placeholder="What it shows, e.g. Kitchen steel in"></div>`; }).join('')}</div>` : '';
   }
   async function addPhotos(input) {
     const date = input.dataset.photoDate; const files = Array.from(input.files || []); input.value = '';
     if (!files.length) return;
-    toast(`Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
-    let n = 0;
-    for (const f of files) { try { await PH.add(date, f); n += 1; } catch (e) { /* not a picture the phone can read */ } }
-    toast(n ? `${n} photo${n > 1 ? 's' : ''} added to the diary for ${L.uk(date)}.` : 'Couldn\'t read that picture.');
+    let n = 0; let last = null;
+    for (const f of files) { try { last = await PH.add(date, f); n += 1; } catch (e) { /* not a picture the phone can read */ } }
+    if (n) peek(last, n); else toast('Couldn\'t read that picture.');
     if ($('#photoGrid')) fillPhotoGrid(); else render();
+  }
+  // A small look at the photo you've just taken. It goes by itself, or tap it to see it properly.
+  function peek(p, n) {
+    const old = $('#peek'); if (old) old.remove(); const u = photoUrl(p); const b = document.createElement('button');
+    b.id = 'peek'; b.dataset.act = 'phview'; b.dataset.date = p.date; b.dataset.id = p.id; b.setAttribute('aria-label', 'See the photo full size');
+    b.innerHTML = `<img src="${u}" alt="">${n > 1 ? `<em>${n}</em>` : ''}`; document.body.append(b);
+    setTimeout(() => { b.classList.add('gone'); setTimeout(() => { b.remove(); URL.revokeObjectURL(u); }, 300); }, 4000);
+  }
+  const photoUrl = (p) => URL.createObjectURL(new Blob([p.buf], { type: 'image/jpeg' }));
+  // The viewer: swipe between a day's photos, tap to zoom, write a caption, hold to delete
+  let vw = null;
+  async function openView(date, id) {
+    let list = []; try { list = await PH.list(date); } catch (e) { list = []; }
+    if (!list.length) { closeView(); return; }
+    if (vw) vw.urls.forEach((u) => URL.revokeObjectURL(u));
+    vw = { date, list, urls: list.map(photoUrl), i: Math.max(0, list.findIndex((p) => p.id === id)) };
+    const el = $('#view'); el.innerHTML = `<div class="vtop"><span id="vn"></span><button class="iconbtn" data-act="phclose" aria-label="Close">${ic('close')}</button></div>
+      <div class="vtrack">${vw.urls.map((u, i) => `<div class="vs" data-i="${i}"><img src="${u}" alt="Photo ${i + 1}"></div>`).join('')}</div>
+      <div class="vfoot"><input id="vcap" placeholder="What it shows" aria-label="Caption" autocomplete="off"><button class="iconbtn" data-hold data-act="phdel" aria-label="Hold to delete this photo">${ic('bin')}</button></div>`;
+    el.hidden = false; const tr = $('.vtrack', el); tr.scrollLeft = vw.i * tr.clientWidth; viewAt(vw.i);
+    tr.onscroll = () => { const i = Math.round(tr.scrollLeft / tr.clientWidth); if (vw && i !== vw.i && vw.list[i]) viewAt(i); };
+    tr.onclick = (e) => { const sl = e.target.closest('.vs'); if (!sl) return; const r = sl.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width; const y = (e.clientY - r.top) / r.height; const z = sl.classList.toggle('zoom'); tr.classList.toggle('still', z); if (z) { sl.scrollLeft = sl.scrollWidth * x - r.width / 2; sl.scrollTop = sl.scrollHeight * y - r.height / 2; } };
+    $('#vcap').oninput = (e) => { const p = vw.list[vw.i]; p.caption = e.target.value; PH.update(p.id, { caption: p.caption.trim() }); };
+  }
+  function viewAt(i) { vw.i = i; $('#vn').textContent = `${i + 1} of ${vw.list.length}${vw.list[i].at ? ` · ${vw.list[i].at}` : ''}`; const c = $('#vcap'); if (document.activeElement === c) c.blur(); c.value = vw.list[i].caption || ''; }
+  function closeView() {
+    if (vw) vw.urls.forEach((u) => URL.revokeObjectURL(u)); vw = null; $('#view').hidden = true; $('#view').innerHTML = '';
+    if ($('#photoGrid')) fillPhotoGrid(); updatePhotoCount();
   }
   async function photosFor(date) {
     if (!window.PH) return [];
@@ -1094,7 +1188,7 @@
     const rows = T('Diary').sort((a, b) => (L.d10(a.date) < L.d10(b.date) ? 1 : -1));
     const t = today(); const has0 = rows.find((d) => L.d10(d.date) === t && d.job_code === 'CH');
     let draft = null; try { draft = localStorage.getItem(dkey(t)); } catch (e) { draft = null; }
-    return `<section class="card photoadd">${photoPicker(t, 'Add photos to today\'s diary')}<p class="small muted center" id="photoCount" data-date="${t}"></p></section>
+    return `<section class="card photoadd">${photoPicker(t, 'Add photos to today\'s diary')}<div class="small muted center" id="photoCount" data-date="${t}"></div></section>
       ${has0 ? '' : `<button class="card cta" data-act="dstart" data-date="${t}">${ic('mic')}<span><b>${draft ? 'Carry on with today\'s diary' : 'Start today\'s diary'}</b><small>It asks you each section in turn. Just talk.</small></span>${ic('chev', 'dim')}</button>`}
       <section class="card list">${rows.map((d) => `<button class="item" data-act="diary" data-id="${esc(d.diary_id)}">
         <span class="main"><b>${esc(dayName(L.d10(d.date)))} ${esc(dmy(d.date))}</b>
@@ -1333,28 +1427,48 @@
     const i = $('#nav .ind'); const on = $('#nav button.on'); i.style.opacity = on ? 1 : 0;
     if (on) { i.style.width = `${on.offsetWidth}px`; i.style.left = `${on.offsetLeft}px`; }
   }
-  // Move to another screen: the old one leaves and the new one comes in from the side you're heading for
-  function go(tab) {
-    const from = ORDER.indexOf(state.tab); const to = ORDER.indexOf(tab); const main = $('#main'); let old = null;
-    document.querySelectorAll('.old').forEach((o) => o.remove());
-    if (from !== to && !calm() && S.cfg()) {
-      const box = main.getBoundingClientRect(); old = document.createElement('div'); old.className = 'scr old'; old.inert = true; old.style.top = `${box.top}px`;
-      old.append(...main.childNodes); old.querySelectorAll('[data-act],[id]').forEach((x) => { x.removeAttribute('data-act'); x.removeAttribute('id'); });
-    }
-    state.tab = tab; render(true); window.scrollTo(0, 0);
-    main.classList.remove('ir', 'il');
-    if (!old) return;
-    main.after(old); void main.offsetWidth;
-    main.classList.add(to > from ? 'ir' : 'il'); old.classList.add(to > from ? 'ol' : 'or');
-    clearTimeout(go.t); go.t = setTimeout(() => { old.remove(); main.classList.remove('ir', 'il'); }, 390);
+  // Moving between screens. The page is where your finger is, the next one sits right beside it, and letting go finishes the move with a spring.
+  // You can catch it part way: `x` is always how far the current screen is from home.
+  const pager = { x: 0, v: 0, raf: 0, side: null, peel: null, tail: null }; // side: the neighbour on show; peel: which way it lies (-1 left, 1 right); tail: the one before that, on two quick swipes
+  const wide = () => document.documentElement.clientWidth;
+  function paint() {
+    const main = $('#main'); const { x, side, peel } = pager; main.style.transform = x ? `translate3d(${x}px,0,0)` : '';
+    if (side) side.style.transform = `translate3d(${x + peel * wide()}px,0,0)`;
+    if (pager.tail) pager.tail.style.transform = `translate3d(${x + 2 * peel * wide()}px,0,0)`;
+  }
+  function dropSide(keep) { if (pager.tail) pager.tail.remove(); pager.tail = keep ? pager.side : null; if (!keep && pager.side) pager.side.remove(); pager.side = null; pager.peel = null; }
+  function setSide(nodes, top, peel) {
+    dropSide(pager.x * peel < 0 && pager.peel === peel); const d = document.createElement('div'); d.className = 'scr old'; d.inert = true; d.style.top = `${top}px`; d.append(...nodes);
+    d.querySelectorAll('[data-act],[id]').forEach((x) => { x.removeAttribute('data-act'); x.removeAttribute('id'); }); pager.side = d; pager.peel = peel; $('#main').after(d);
+  }
+  function pageNodes(tab) { const d = document.createElement('div'); d.innerHTML = `${tab === 'today' ? '' : '<div class="band"></div>'}${SCREENS[tab]()}`; return [...d.childNodes]; }
+  function settle() { // spring home from wherever it is, keeping the speed of the flick
+    cancelAnimationFrame(pager.raf); if (calm() || !pager.x) { pager.x = 0; paint(); dropSide(); return; }
+    const w = 0.021; const x0 = pager.x; const b = pager.v + w * x0; let t0 = 0;
+    const step = (t) => {
+      if (!t0) t0 = t - 8; const dt = t - t0; const k = Math.exp(-w * dt); const x = (x0 + b * dt) * k;
+      if (Math.abs(x) < 0.6 || x * x0 < 0) { pager.x = 0; pager.v = 0; paint(); dropSide(); return; }
+      pager.v = (b - w * (x0 + b * dt)) * k; pager.x = x; paint(); pager.raf = requestAnimationFrame(step);
+    };
+    pager.raf = requestAnimationFrame(step);
+  }
+  function go(tab, v) { // also what the bottom bar uses
+    const from = ORDER.indexOf(state.tab); const to = ORDER.indexOf(tab); const main = $('#main'); cancelAnimationFrame(pager.raf);
+    if (from === to || calm() || !S.cfg()) { state.tab = tab; render(true); window.scrollTo(0, 0); pager.x = 0; paint(); dropSide(); return; }
+    const dir = to > from ? 1 : -1; const x = pager.x; const top = main.getBoundingClientRect().top; const was = [...main.childNodes];
+    setSide(was, top, -dir); state.tab = tab; render(true); window.scrollTo(0, 0);
+    pager.x = x + dir * wide(); pager.v = v || 0; paint(); settle();
   }
   function openSheet(html) {
     if (saving) saving.shut = false;
     document.body.classList.remove('adding');  $('#sheet .body').innerHTML = html; $('#sheet').classList.add('open'); $('#sheet .body').scrollTop = 0; if ($('#photoGrid')) fillPhotoGrid(); }
+  let thumbs = { sig: '', urls: [] };
   async function updatePhotoCount() {
     const el = $('#photoCount'); if (!el || !window.PH) return;
-    let n = 0; try { n = await PH.count(el.dataset.date); } catch (e) { return; }
-    el.textContent = n ? `${n} photo${n > 1 ? 's' : ''} waiting for today's diary` : 'Snap them as you go. They go in when you do the diary.';
+    let list; try { list = await PH.list(el.dataset.date); } catch (e) { return; }
+    if (!list.length) { el.textContent = 'Snap them as you go. They go in when you do the diary.'; return; }
+    const sig = list.map((p) => p.id).join(); if (thumbs.sig !== sig) { thumbs.urls.forEach((u) => URL.revokeObjectURL(u)); thumbs = { sig, urls: list.slice(-4).map(photoUrl) }; }
+    el.innerHTML = `<button class="phline" data-act="phview" data-date="${esc(el.dataset.date)}"><span class="ths">${thumbs.urls.map((u) => `<img src="${u}" alt="">`).join('')}</span>${list.length} photo${list.length > 1 ? 's' : ''} waiting. Tap to check</button>`;
   }
   function addSheet() {
     let draft = null; try { draft = localStorage.getItem(dkey(today())); } catch (e) { draft = null; }
@@ -1464,12 +1578,12 @@
       const f = form(); const files = ncrFiles.slice();
       if (f.status === 'Closed' && !f.closed_date) f.closed_date = today();
       let id = d.id;
-      if (id) { const n = T('NCRs').find((x) => x.ncr_id === id); const c = changed(n, f); if (Object.keys(c).length) S.update('NCRs', id, c, 'Updated in the app'); }
+      if (id) { const n = T('NCRs').find((x) => x.ncr_id === id); const c = changed(n, f); if (Object.keys(c).length) saveNcr(id, c, 'Updated in the app'); }
       else {
         if (!f.description && !f.location && !files.length) { toast('Attach the NCR or say what\'s wrong first.'); return; }
         const job = f.job_code || 'CH'; const t = today(); id = S.nextNumber('NCRs', job);
         const rec = ncrMode === 'received';
-        S.append('NCRs', { ...f, ncr_id: id, job_code: job, raised_date: f.raised_date || t, found_date: f.raised_date || t, raised_by: f.raised_by || 'Jack Pinder',
+        S.append('NCRs', { status: 'Open', ...f, ncr_id: id, job_code: job, raised_date: f.raised_date || t, found_date: f.raised_date || t, raised_by: f.raised_by || 'Jack Pinder',
           location: f.location || (files[0] ? files[0].name.replace(/\.[^.]*$/, '') : '') }, rec ? 'NCR received, added in the app' : 'New NCR from the app');
       }
       ncrFiles = []; closeSheet();
@@ -1477,6 +1591,11 @@
       save();
     },
     ncrmode: (d) => { const keep = form(); ncrMode = d.m; openSheet(ncrSheet(null, true)); Object.entries(keep).forEach(([k, v]) => { const el = $(`#sheet [name="${k}"]`); if (el && v && !['raised_by', 'issued_to', 'raised_date'].includes(k)) el.value = v; }); },
+    ncrdone: (d) => { saveNcr(d.id, { repaired_date: today(), waiting_on: 'Us', next_step: '', next_date: '' }, 'Work marked as done'); openSheet(ncrSheet(d.id)); save(); },
+    ncrstep: (d) => { const n = T('NCRs').find((x) => x.ncr_id === d.id); ncrSaid(d.id, 'Us', today(), `Done: ${n.next_step}`, { next_step: '', next_date: '' }); openSheet(ncrSheet(d.id)); save(); },
+    ncrtold: (d) => { ncrSaid(d.id, 'Us', today(), 'Told them it\'s ready to inspect.', { waiting_on: L.ncrIsOurs(T('NCRs').find((x) => x.ncr_id === d.id)) ? 'Us' : 'Ashington Hill', next_step: '', next_date: '' }); openSheet(ncrSheet(d.id)); save(); },
+    ncrback: (d) => { saveNcr(d.id, { waiting_on: 'Us', repaired_date: '', next_step: '', next_date: '' }, 'Back to our turn'); openSheet(ncrSheet(d.id)); save(); },
+    ncrsaid: (d) => { const t = $('#nsText').value.trim(); if (!t) { toast('Write what was said first.'); return; } ncrSaid(d.id, $('#nsWho').value, $('#nsDate').value, t); openSheet(ncrSheet(d.id)); save(); },
     ncrfilerem: (d) => { ncrFiles.splice(Number(d.i), 1); addNcrFiles([]); },
     tracker: () => sendTracker(true),
     rtab: (d) => { document.querySelectorAll('#sheet .tabs button').forEach((b) => { const on = b.dataset.k === d.k; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); document.querySelectorAll('#sheet [data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== d.k; }); },
@@ -1501,6 +1620,9 @@
     dgo: (d) => goStep(Number(d.i)),
     dset: (d) => { D[d.f] = D[d.f] === d.v ? '' : d.v; saveDraft(); openSheet(wizard()); },
     dnone: (d) => { D[d.f] = d.v; goStep(dstep + 1); },
+    phview: (d) => { const p = $('#peek'); if (p) p.remove(); return openView(d.date, d.id); },
+    phclose: () => closeView(),
+    phdel: async () => { const { date, list, i } = vw; await PH.remove(list[i].id); await openView(date, (list[i + 1] || list[i - 1] || {}).id); },
     phrem: async (d) => { await PH.remove(d.id); fillPhotoGrid(); },
     dmark: (d) => { D.done[d.k] = 1; if (d.k === 'visitors') D.visitors = D.visitors.filter(Boolean); goStep(dstep + 1); },
     dsafe: () => { D.safety_ok = !D.safety_ok; saveDraft(); openSheet(wizard()); },
@@ -1570,18 +1692,37 @@
   document.addEventListener('touchstart', () => {}, { passive: true }); // without this the iPhone doesn't show buttons being pressed
 
   // Swipe sideways between the screens on the bottom bar, or between days on Hours
-  let sw = null; let swiped = false;
+  let sw = null; let swiped = false; const HOME = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
   $('#main').addEventListener('touchstart', (e) => {
-    const t = e.touches[0]; sw = null;
-    if (e.touches.length > 1 || t.clientX < 28 || t.clientX > innerWidth - 28 || e.target.closest('input,select,textarea,[data-hold]')) return; // the edges belong to the iPhone
-    sw = { x: t.clientX, y: t.clientY, at: Date.now() };
-  }, { passive: true });
-  $('#main').addEventListener('touchend', (e) => {
-    if (!sw) return; const t = e.changedTouches[0]; const x = t.clientX - sw.x; const y = t.clientY - sw.y; const quick = Date.now() - sw.at < 700; sw = null;
-    if (!quick || Math.abs(x) < 70 || Math.abs(x) < Math.abs(y) * 2) return;
-    const by = x < 0 ? 1 : -1; const i = ORDER.indexOf(state.tab) + by; if (state.tab !== 'log' && (i < 0 || i > 3)) return;
-    swiped = true; setTimeout(() => { swiped = false; }, 350);
-    if (state.tab === 'log') pickDay(shift(state.logDay || today(), by)); else go(ORDER[i]); // on Hours a swipe turns the days
+    const t = e.touches[0]; const edge = HOME ? 0 : 28; if (sw) { sw.end(); return; } // a second finger ends it
+    if (e.touches.length > 1 || saving || t.clientX < edge || t.clientX > innerWidth - edge || e.target.closest('input,select,textarea,[data-hold]')) return; // in the browser the edges belong to the iPhone
+    const caught = pager.x !== 0; cancelAnimationFrame(pager.raf);
+    const el = e.target; const g = { x: t.clientX, y: t.clientY, from: pager.x, on: caught, pts: [[e.timeStamp, t.clientX]], dx: 0 }; sw = g;
+    if (caught) swiped = true;
+    const days = state.tab === 'log' && !caught; const lim = (to) => to >= 0 && to <= 3;
+    const move = (ev) => {
+      const p = ev.touches[0]; const x = p.clientX - g.x; const y = p.clientY - g.y;
+      if (!g.on) { if (Math.abs(x) < 6 && Math.abs(y) < 6) return; if (Math.abs(x) < Math.abs(y) * 1.1) { g.end(); return; } g.on = true; swiped = true; g.x += Math.sign(x) * 5; holdOff(); }
+      if (ev.cancelable) ev.preventDefault();
+      g.pts.push([ev.timeStamp, p.clientX]); if (g.pts.length > 6) g.pts.shift(); g.dx = p.clientX - g.x;
+      if (days) { const c = $('.dayview'); if (c) { c.style.transition = 'none'; c.style.transform = `translate3d(${g.dx * 0.6}px,0,0)`; } return; }
+      let to = g.from + g.dx; const peel = to < 0 ? 1 : -1; const i = ORDER.indexOf(state.tab) + peel;
+      if (!lim(i) || state.tab === 'log') to *= 0.22; // nothing that way: it gives a little, then comes back
+      else if (to && pager.peel !== peel) setSide(pageNodes(ORDER[i]), $('header').getBoundingClientRect().bottom, peel);
+      pager.x = Math.max(-wide(), Math.min(wide(), to)); paint();
+    };
+    const up = (ev) => {
+      const last = g.pts[g.pts.length - 1]; const first = g.pts.find((q) => last[0] - q[0] < 90) || g.pts[0];
+      const v = ev && ev.type === 'touchend' && last[0] > first[0] && ev.timeStamp - last[0] < 80 ? (last[1] - first[1]) / (last[0] - first[0]) : 0; const ok = ev && ev.type === 'touchend';
+      g.end(true); if (!g.on) return;
+      // a second quick swipe carries on to the next screen, whatever the first one had left to do
+      const x = days ? g.dx : pager.x; const far = Math.abs(x) > wide() * (days ? 0.25 : 0.38) && v * x > -0.15 * Math.abs(x); const flick = Math.abs(v) > 0.28 && Math.abs(g.dx) > 10 && (caught || v * x > 0); const by = (caught && flick ? v : x) < 0 ? 1 : -1; const i = ORDER.indexOf(state.tab) + by;
+      if (days) { const c = $('.dayview'); if (ok && (far || flick)) pickDay(shift(state.logDay || today(), by)); else if (c) { c.style.transition = 'transform .22s var(--ease)'; c.style.transform = ''; } return; }
+      pager.v = Math.max(-4, Math.min(4, v)); if (ok && lim(i) && state.tab !== 'log' && (far || flick)) go(ORDER[i], pager.v); else settle();
+    };
+    g.end = (quiet) => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', up); el.removeEventListener('touchcancel', up); if (sw === g) sw = null; setTimeout(() => { if (!sw) swiped = false; }, 60); if (!quiet && (g.on || pager.x)) settle(); };
+    // on the thing you touched, not the page: it may be redrawn under your finger and would go quiet
+    el.addEventListener('touchmove', move, { passive: false }); el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
   }, { passive: true });
 
   document.addEventListener('click', (e) => {
@@ -1596,6 +1737,7 @@
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' && downOn === e.target && !saving) closeSheet(true); });
   document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[type=file][data-photo-date]')) addPhotos(e.target); });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.ncrfile) { addNcrFiles(e.target.files); e.target.value = ''; } });
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.ncrgot) ncrGot(e.target); });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.respfile) { const files = Array.from(e.target.files); const id = e.target.dataset.id; e.target.value = ''; readResponses(files, id); } });
   // drag an NCR from your email or desktop onto the NCR screen, or onto an open NCR
   const dropOk = () => state.tab === 'ncrs' || !!$('#respDrop') || !!$('#sheet.open #ncrDrop');

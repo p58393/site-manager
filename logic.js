@@ -177,7 +177,14 @@
     return c;
   }
   function rfiOverdue(r, now) { return rfiIsOut(r) && isIso(String(r.due_date)) && d10(r.due_date) < isoDate(now || new Date()); }
-  function ncrOverdue(n, now) { return n.status !== 'Closed' && isIso(String(n.target_date)) && d10(n.target_date) < isoDate(now || new Date()); }
+  // NCRs: ones we raised on someone else are theirs to put right, ones raised on us are ours until they're with somebody
+  function ncrIsOurs(n) { return !!n.issued_to && !/marshway/i.test(n.issued_to); }
+  function ncrTurn(n) { if (n.status === 'Closed') return 'done'; if (n.waiting_on) return n.waiting_on === 'Us' ? 'us' : 'them'; return ncrIsOurs(n) ? 'them' : 'us'; }
+  function ncrHistory(n) {
+    const h = parseJson(n.history, null); if (Array.isArray(h) && h.length) return h;
+    return [{ who: ncrIsOurs(n) ? 'Us' : 'Them', what: 'NCR', date: d10(n.raised_date || n.found_date || ''), text: [n.description, n.corrective_action ? `To do: ${n.corrective_action}` : ''].filter(Boolean).join('\n\n') }];
+  }
+  function ncrOverdue(n, now) { return n.status !== 'Closed' && !n.repaired_date && isIso(String(n.target_date)) && d10(n.target_date) < isoDate(now || new Date()); }
 
   // Lists tab comes back as rows; turn it into {listName: [values]}.
   function lists(rows) {
@@ -422,6 +429,6 @@
       otHours, rate: st.rate, basic, otPay, gross, net, weeks, days, basicPaid: lastDay, otPaid: nmLast };
   }
 
-  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiMoreInfo, rfiTurn, rfiHistory, nextRev, parseJson, summarise, responseChanges, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, monthToDate, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
+  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiMoreInfo, rfiTurn, rfiHistory, nextRev, parseJson, summarise, responseChanges, rfiIsOut, rfiOverdue, ncrOverdue, ncrIsOurs, ncrTurn, ncrHistory, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, monthToDate, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.L = api;
 })(typeof window !== 'undefined' ? window : globalThis);
