@@ -73,6 +73,10 @@
     if (old || !state.syncing) state.fresh = !old && !v.pending && !state.syncBad;
     b.classList.toggle('fresh', !!state.fresh);
   }
+  const HOME = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+  document.documentElement.classList.toggle('home', HOME);
+  // The keyboard can nudge the page behind. Put it back when it goes.
+  document.addEventListener('focusout', () => setTimeout(() => { if (window.scrollY && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) window.scrollTo(0, 0); }, 60));
   let saving = null; // the save button that's working, if there is one
   function renderBar() {
     const v = V(); const el = $('#bar'); if (!el) return;
@@ -1367,6 +1371,11 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) { payOpenUntil = 0; if (payReq) { try { payReq.abort(); } catch (e) {} } if ($('#sheet .body') && $('#sheet .body').innerHTML.includes('worked out on this phone only')) closeSheet(); } });
 
   /* ---------- settings / setup ---------- */
+  const VERSION = 22; // the same number as CACHE in sw.js
+  function screenLine() { // what the phone says about its screen, for when something sits in the wrong place
+    const css = getComputedStyle(document.documentElement); const px = (k) => { const d = document.createElement('i'); d.style.cssText = `position:fixed;height:${k}`; document.body.append(d); const h = Math.round(d.offsetHeight); d.remove(); return h; };
+    return `screen ${window.innerHeight}/${screen.height}, edges ${px(css.getPropertyValue('--safe-t'))}/${px(css.getPropertyValue('--safe-b'))}, bar ${Math.round($('#nav').getBoundingClientRect().bottom)}`;
+  }
   function settingsSheet() {
     const c = S.cfg() || {}; const v = V(); const bad = S.failedOps();
     return `<p class="eyebrow">Settings</p><h2>Site Manager</h2>
@@ -1376,7 +1385,7 @@
       <button class="ghost wide" data-act="movecopy">Copy my setup for a new icon</button>
       <p class="small muted">To get a new Home Screen icon, keep this app until the new one works. Copy here, open the new one, then tap Paste my setup. Photos waiting for a diary don't move, so save that diary first.</p>
       <button class="ghost wide danger" data-act="reset">Disconnect this phone</button>
-      <p class="small muted center">Marshway · v2</p>`;
+      <p class="small muted center">Marshway · version ${VERSION}<br>${screenLine()}</p>`;
   }
   // Moving to a new Home Screen icon: iPhone gives every icon its own storage, so the things kept only on this phone
   // (the connection, pay settings, drafts) go across on the clipboard. The Database copy is fetched again.
@@ -1438,9 +1447,9 @@
     if (pager.tail) pager.tail.style.transform = `translate3d(${x + 2 * peel * wide()}px,0,0)`;
   }
   function dropSide(keep) { if (pager.tail) pager.tail.remove(); pager.tail = keep ? pager.side : null; if (!keep && pager.side) pager.side.remove(); pager.side = null; pager.peel = null; }
-  function setSide(nodes, top, peel) {
-    dropSide(pager.x * peel < 0 && pager.peel === peel); const d = document.createElement('div'); d.className = 'scr old'; d.inert = true; d.style.top = `${top}px`; d.append(...nodes);
-    d.querySelectorAll('[data-act],[id]').forEach((x) => { x.removeAttribute('data-act'); x.removeAttribute('id'); }); pager.side = d; pager.peel = peel; $('#main').after(d);
+  function setSide(nodes, at, peel) { // at: how far down that screen was scrolled
+    dropSide(pager.x * peel < 0 && pager.peel === peel); const d = document.createElement('div'); d.className = 'scr old'; d.inert = true; d.style.top = `${$('header').offsetHeight}px`; d.append(...nodes);
+    d.querySelectorAll('[data-act],[id]').forEach((x) => { x.removeAttribute('data-act'); x.removeAttribute('id'); }); pager.side = d; pager.peel = peel; $('#main').after(d); d.scrollTop = at;
   }
   function pageNodes(tab) { const d = document.createElement('div'); d.innerHTML = `${tab === 'today' ? '' : '<div class="band"></div>'}${SCREENS[tab]()}`; return [...d.childNodes]; }
   function settle() { // spring home from wherever it is, keeping the speed of the flick
@@ -1453,11 +1462,12 @@
     };
     pager.raf = requestAnimationFrame(step);
   }
+  const seen = {}; // where you were on each screen
   function go(tab, v) { // also what the bottom bar uses
     const from = ORDER.indexOf(state.tab); const to = ORDER.indexOf(tab); const main = $('#main'); cancelAnimationFrame(pager.raf);
-    if (from === to || calm() || !S.cfg()) { state.tab = tab; render(true); window.scrollTo(0, 0); pager.x = 0; paint(); dropSide(); return; }
-    const dir = to > from ? 1 : -1; const x = pager.x; const top = main.getBoundingClientRect().top; const was = [...main.childNodes];
-    setSide(was, top, -dir); state.tab = tab; render(true); window.scrollTo(0, 0);
+    if (from === to || calm() || !S.cfg()) { state.tab = tab; render(true); main.scrollTop = from === to ? 0 : seen[tab] || 0; pager.x = 0; paint(); dropSide(); return; }
+    const dir = to > from ? 1 : -1; const x = pager.x; const top = main.scrollTop; const was = [...main.childNodes];
+    setSide(was, top, -dir); seen[state.tab] = top; state.tab = tab; render(true); main.scrollTop = seen[tab] || 0;
     pager.x = x + dir * wide(); pager.v = v || 0; paint(); settle();
   }
   function openSheet(html) {
@@ -1489,7 +1499,7 @@
 
   /* ---------- actions ---------- */
   const A = {
-    tab: (d) => { if (d.tab === 'log' && state.tab !== 'log') state.logDay = null; if (d.seg) state.rfiSeg = d.seg; closeSheet(true); go(d.tab); },
+    tab: (d) => { if (d.tab === 'log' && state.tab !== 'log') state.logDay = null; if (d.seg) { state.rfiSeg = d.seg; seen.rfis = 0; } closeSheet(true); go(d.tab); },
     add: () => { openSheet(addSheet()); document.body.classList.add('adding'); },
     sync: () => sync(false),
     settings: () => openSheet(settingsSheet()),
@@ -1693,7 +1703,7 @@
   document.addEventListener('touchstart', () => {}, { passive: true }); // without this the iPhone doesn't show buttons being pressed
 
   // Swipe sideways between the screens on the bottom bar, or between days on Hours
-  let sw = null; let swiped = false; const HOME = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+  let sw = null; let swiped = false; 
   $('#main').addEventListener('touchstart', (e) => {
     const t = e.touches[0]; const edge = HOME ? 0 : 28; if (sw) { sw.end(); return; } // a second finger ends it
     if (e.touches.length > 1 || saving || t.clientX < edge || t.clientX > innerWidth - edge || e.target.closest('input,select,textarea,[data-hold]')) return; // in the browser the edges belong to the iPhone
@@ -1709,7 +1719,7 @@
       if (days) { const c = $('.dayview'); if (c) { c.style.transition = 'none'; c.style.transform = `translate3d(${g.dx * 0.6}px,0,0)`; } return; }
       let to = g.from + g.dx; const peel = to < 0 ? 1 : -1; const i = ORDER.indexOf(state.tab) + peel;
       if (!lim(i) || state.tab === 'log') to *= 0.22; // nothing that way: it gives a little, then comes back
-      else if (to && pager.peel !== peel) setSide(pageNodes(ORDER[i]), $('header').getBoundingClientRect().bottom, peel);
+      else if (to && pager.peel !== peel) setSide(pageNodes(ORDER[i]), seen[ORDER[i]] || 0, peel);
       pager.x = Math.max(-wide(), Math.min(wide(), to)); paint();
     };
     const up = (ev) => {
