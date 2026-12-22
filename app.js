@@ -57,7 +57,7 @@
     } catch (e) {
       if (!quiet) toast(e.message === 'Failed to fetch' ? 'Couldn\'t reach the Database. Will retry.' : `Sync failed: ${e.message}`);
     } finally { state.syncing = false; render(); }
-    if (navigator.onLine && !catchUpDocs.running) { catchUpDocs.running = true; try { await catchUpDocs(); } finally { catchUpDocs.running = false; } }
+    if (navigator.onLine && !catchUpDocs.running) { catchUpDocs.running = true; try { await catchUpDocs(); await loadUpdates(); } finally { catchUpDocs.running = false; } }
   }
   const save = () => { render(); sync(true); };
 
@@ -551,6 +551,26 @@
     }
     state.tab = 'rfis'; if (k) { state.rfiSeg = 'more'; await sendTracker(false, k === 1 ? `${list.find((o) => o.kind !== 'file').id} updated` : `${k} RFIs updated`); }
     save();
+  }
+
+  /* ---------- Prepared updates: RFI information got ready outside the app ----------
+     updates.json only lists Drive file ids. The information itself stays in Jack's Drive and is read through the Database API.
+     Each update goes in once, and never over anything that has changed since it was prepared. */
+  async function loadUpdates() {
+    let ids; try { ids = await (await fetch('updates.json', { cache: 'no-store' })).json(); } catch (e) { return; }
+    for (const id of Array.isArray(ids) ? ids : []) {
+      const mark = `UPD-${String(id).slice(0, 12)}`; if ((V().tables.Files || []).some((f) => f.file_id === mark)) continue;
+      let u; try { u = JSON.parse(new TextDecoder().decode(b64ToBytes((await S.call({ action: 'getFile', id })).base64))); } catch (e) { continue; } // tries again next sync
+      const rows = T('RFIs'); const same = (a, b) => (L.isIso(String(a)) ? L.d10(a) : String(a ?? '')) === String(b ?? '');
+      const go = (u.rfis || []).filter((x) => { const r = rows.find((y) => y.rfi_id === x.id); return r && Object.entries(x.was || {}).every(([k, v]) => same(r[k], v)); });
+      const have = T('Files'); const files = (u.files || []).filter((f) => /^https:\/\/drive\.google\.com\//.test(f.drive_link) && !have.some((h) => h.file_id === f.file_id || (h.record_id === f.record_id && h.file_name === f.file_name)));
+      S.append('Files', { file_id: mark, job_code: 'CH', record_id: 'APP-UPDATE', file_type: 'App update', file_name: u.what || 'Update', drive_link: `https://drive.google.com/file/d/${id}/view`, added_date: today() }, 'Update loaded');
+      if (go.length) rfiCols();
+      go.forEach((x) => S.update('RFIs', x.id, x.changes, u.what || 'Update loaded'));
+      files.forEach((f) => S.append('Files', f, u.what || 'Update loaded'));
+      if (go.length) { await sendTracker(false, u.what || 'RFIs updated'); toast('RFIs brought up to date. Keep the app open until it says synced.'); }
+      save();
+    }
   }
 
   /* ---------- RFI follow-up: Ashington Hill's continuation sheet, Rev A, B, C ... ---------- */
