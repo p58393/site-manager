@@ -122,6 +122,17 @@
     if (st.source === 'Manual') return 'Added by you';
     return st.edited ? 'Edited by you' : 'Clocked in on the app';
   }
+  // Chase House only: once you've left and it looks like the end of the day, ask about the diary. Not every day needs one, so it can be waved away.
+  const DIARY_JOB = 'CH'; const DAY_END = '15:00'; const skipKey = 'sm.diary.skip';
+  function diaryPrompt() {
+    const t = today(); const tl = T('TimeLog');
+    const ev = L.events(tl).filter((e) => e.date === t && e.job_code === DIARY_JOB); const last = ev[ev.length - 1];
+    if (!last || last.event !== 'Left site' || !(L.finishes(tl)[t] || nowHM() >= DAY_END)) return '';
+    if (T('Diary').some((d) => L.d10(d.date) === t && d.job_code === DIARY_JOB)) return '';
+    let draft = null; try { if (localStorage.getItem(skipKey) === t) return ''; draft = localStorage.getItem(dkey(t)); } catch (e) { draft = null; }
+    return `<section class="card" id="diaryAsk"><div class="head"><h2>${draft ? 'Finish today\'s diary?' : 'Site diary for today?'}</h2></div><p class="small muted">You left ${esc(jobName(DIARY_JOB))} at ${esc(last.time)}.</p>
+      <div class="wiznav"><button class="ghost" data-act="dskip">Not today</button><button class="big" data-act="dstart" data-date="${t}">${ic('mic')}${draft ? 'Carry on' : 'Do the diary'}</button></div></section>`;
+  }
   function today_() {
     const tl = T('TimeLog'); const gp = T('Gaps'); const t = today();
     const st = L.onSite(tl); const ds = L.days(tl, gp); const td = ds.find((d) => d.date === t); const wk = L.week(ds); const fin = L.finishes(tl)[t];
@@ -142,6 +153,7 @@
     : `${st.open ? `<p class="sub">On site · ${esc(sourceLine(st))}</p>` : `<div class="seg jobs">${jobChips}</div><p class="sub">Your iPhone logs you in when you arrive. Tap the clock if it doesn't.</p>`}
       ${st.open || (td && td.hours) ? `<button class="ghost" data-act="finish">${ic('stop')}Finish work for today</button>` : ''}`}
     </section>
+    ${diaryPrompt()}
     ${attn.length ? `<section class="card"><div class="head"><h2>Needs you</h2></div><div class="rows">${attn.join('')}</div></section>` : ''}
     <section class="card">
       <div class="head"><h2>Today</h2></div>
@@ -197,31 +209,46 @@
   }
 
   /* ---------- Hours ---------- */
+  const shift = (d, n) => { const x = new Date(`${d}T12:00`); x.setDate(x.getDate() + n); return L.isoDate(x); };
+  function pickDay(d) { state.dayDir = d > (state.logDay || today()) ? 'fwd' : 'back'; state.logDay = d; render(); state.dayDir = ''; }
+  // Everything else that happened on a day: the diary, RFIs and NCRs
+  function dayExtras(date) {
+    const on = (v) => !!v && L.d10(v) === date;
+    const row = (act, attrs, icon, b, small) => `<button class="row" data-act="${act}" ${attrs}><span class="ico">${ic(icon)}</span><span><b>${esc(b)}</b><small class="clip">${esc(small)}</small></span>${ic('chev', 'dim')}</button>`;
+    const out = [];
+    const di = T('Diary').find((d) => on(d.date) && d.job_code === 'CH');
+    if (di) out.push(row('diary', `data-id="${esc(di.diary_id)}"`, 'diary', 'Site diary', di.wip || di.notes || 'Saved'));
+    else if (date <= today() && L.events(T('TimeLog')).some((e) => e.date === date && e.job_code === 'CH')) out.push(row('dstart', `data-date="${esc(date)}"`, 'diary', 'No diary entry', 'Tap if you want to write one'));
+    const seen = (list, id, name, icon, act, dates) => list.forEach((x) => { const what = dates.filter(([k]) => on(x[k])).map(([, n]) => n); if (what.length) out.push(row(act, `data-id="${esc(x[id])}"`, icon, `${x[id].replace(/^CH-/, '')} ${[...new Set(what)].join(' and ')}`, name(x))); });
+    seen(T('RFIs').filter((x) => !L.rfiIsDraft(x)), 'rfi_id', (x) => x.subject || '', 'rfi', 'rfi', [['raised_date', 'raised'], ['responded_date', 'answered']]);
+    seen(T('NCRs'), 'ncr_id', (x) => x.location || x.description || '', 'ncr', 'ncr', [['raised_date', 'raised'], ['closed_date', 'closed out']]);
+    return out;
+  }
   function log_() {
-    const tl = T('TimeLog'); const gp = T('Gaps');
-    const ds = L.days(tl, gp); const wk = L.week(ds);
-    const sel = state.logDay || today();
-    const day = ds.find((d) => d.date === sel);
-    const leave = payStore().leave[sel] || '';
+    const tl = T('TimeLog'); const gp = T('Gaps'); const t = today();
+    const ds = L.days(tl, gp); const sel = state.logDay || t; const leaves = payStore().leave;
+    const day = ds.find((d) => d.date === sel); const leave = leaves[sel] || '';
+    const mon = shift(sel, -((new Date(`${sel}T12:00`).getDay() + 6) % 7)); const week = [0, 1, 2, 3, 4, 5, 6].map((n) => shift(mon, n));
+    const total = ds.filter((d) => week.includes(d.date) && d.hours !== null).reduce((n, d) => n + d.hours, 0);
+    const extras = dayExtras(sel); const diaries = new Set(T('Diary').map((d) => L.d10(d.date)));
     return `
-    <button class="card cta" data-act="pay">${ic('lock')}<span><b>Pay and payslips</b><small>Your overtime and take-home, worked out from these hours</small></span>${ic('chev', 'dim')}</button>
-    <section class="card">
-      <div class="head"><h2>Week from ${esc(L.uk(wk.week))}</h2><span class="big-num">${wk.hours.toFixed(1)} h</span></div>
-      <div class="days">
-      ${ds.slice(0, 14).map((d) => `<button class="day${d.date === sel ? ' sel' : ''}${d.missing ? ' miss' : ''}" data-act="logday" data-date="${d.date}">
-        <span class="dn">${esc(new Date(`${d.date}T12:00`).toLocaleDateString('en-GB', { weekday: 'short' }))}<small>${esc(L.ukShort(d.date))}</small></span>
-        <span class="span">${esc(d.first_in)} – ${esc(d.last_out)}</span>
-        <span class="hrs">${d.hours === null ? '–' : d.hours.toFixed(1)}</span></button>`).join('') || '<p class="muted small pad">Nothing logged yet.</p>'}
-      </div>
+    <section class="card cal">
+      <div class="head"><button class="iconbtn" data-act="logday" data-date="${shift(sel, -7)}" aria-label="Week before">${ic('chev', 'flip')}</button>
+        <div class="center"><h2>${esc(L.ukShort(mon))} to ${esc(L.uk(week[6]))}</h2><span class="small muted">${total.toFixed(1)} hours</span></div>
+        <button class="iconbtn" data-act="logday" data-date="${shift(sel, 7)}" aria-label="Week after">${ic('chev')}</button></div>
+      <div class="week">${week.map((d) => { const x = ds.find((y) => y.date === d); const di = diaries.has(d); return `<button class="wd${d === sel ? ' sel' : ''}${d === t ? ' now' : ''}${x && x.missing ? ' miss' : ''}" data-act="logday" data-date="${d}" aria-label="${esc(dayName(d))} ${esc(L.uk(d))}${di ? ', diary done' : ''}"${d === sel ? ' aria-current="date"' : ''}>
+        <small>${esc(dayName(d).slice(0, 3))}</small><b>${Number(d.slice(8))}</b><span class="hrs">${x ? (x.hours === null ? '?' : x.hours.toFixed(1)) : leaves[d] ? esc(leaves[d].slice(0, 4)) : '–'}</span><i>${di ? ic('diary') : ''}</i></button>`; }).join('')}</div>
     </section>
-    <section class="card">
-      <div class="head"><h2>${esc(dayName(sel))} ${esc(L.uk(sel))}</h2><input type="date" id="logPick" value="${esc(sel)}" aria-label="Pick a day"></div>
+    <section class="card dayview ${state.dayDir || ''}">
+      <div class="head"><h2>${esc(dayName(sel))} ${esc(L.uk(sel))}</h2>${sel === t ? '' : `<button class="link" data-act="logday" data-date="${t}">Today</button>`}<label class="iconbtn jump" aria-label="Pick any date">${ic('hours')}<input type="date" id="logPick" value="${esc(sel)}"></label></div>
       ${day ? `<p class="small muted">Paid ${day.hours === null ? '–' : `${day.hours.toFixed(1)} h`} · unpaid ${day.unpaid_mins === null ? '–' : `${day.unpaid_mins} min`}</p>` : ''}
       ${timeline(sel, true)}
+      ${extras.length ? `<h3>Also that day</h3><div class="rows">${extras.join('')}</div>` : ''}
       <div class="leave"><span class="small muted">Day off?</span><div class="seg mini">${[['', 'Working'], ['Holiday', 'Holiday'], ['Sick', 'Sick']].map(([v, n]) => `<button class="${leave === v ? 'on' : ''}" data-act="leave" data-date="${esc(sel)}" data-v="${v}">${n}</button>`).join('')}</div></div>
       <button class="ghost wide" data-act="addev">${ic('plus')}Add a missing in or out</button>
       <button class="ghost wide" data-act="setfinish" data-date="${esc(sel)}">${ic('stop')}${L.finishes(tl)[sel] ? 'Change the time you finished' : 'Set the time you finished work'}</button>
     </section>
+    <button class="card cta" data-act="pay">${ic('lock')}<span><b>Pay and payslips</b><small>Your overtime and take-home, worked out from these hours</small></span>${ic('chev', 'dim')}</button>
     <p class="note">Paid time runs from your first arrival to your last departure, or to when you tapped Finish work, whichever is first. 30 minutes comes off days over 6 hours. Time away of 15 minutes or more counts as work unless you mark it personal.</p>`;
   }
   function finSheet(date) {
@@ -1209,14 +1236,38 @@
       <dl><dt>Database</dt><dd>${c.url ? 'Connected' : 'Not set up'}</dd><dt>Last sync</dt><dd>${esc(v.fetchedAt ? `${L.uk(v.fetchedAt.slice(0, 10))} ${v.fetchedAt.slice(11, 16)}` : 'Never')}</dd><dt>Waiting to send</dt><dd>${v.pending}</dd></dl>
       ${bad.length ? `<h3>Refused by the Database</h3>${bad.map((b) => `<p class="small red">${esc(b.op.table)} ${esc(b.op.id || (b.op.row && (b.op.row.rfi_id || b.op.row.ncr_id || b.op.row.diary_id)) || '')}: ${esc(b.error)}</p>`).join('')}<button class="ghost wide" data-act="clearbad">Clear these</button>` : ''}
       <button class="big in" data-act="sync">Sync now</button>
+      <button class="ghost wide" data-act="movecopy">Copy my setup for a new icon</button>
+      <p class="small muted">To get a new Home Screen icon, keep this app until the new one works. Copy here, open the new one, then tap Paste my setup. Photos waiting for a diary don't move, so save that diary first.</p>
       <button class="ghost wide danger" data-act="reset">Disconnect this phone</button>
       <p class="small muted center">Marshway · v2</p>`;
+  }
+  // Moving to a new Home Screen icon: iPhone gives every icon its own storage, so the things kept only on this phone
+  // (the connection, pay settings, drafts) go across on the clipboard. The Database copy is fetched again.
+  const MOVE = 'SITE-MANAGER-MOVE:'; const STAYS = /^sm\.(data|outbox|seq|failed|tpl\.)/;
+  async function moveCopy() {
+    if (V().pending || S.failedOps().length) { toast('Some changes haven\'t gone yet. Sync first, then try again.'); return; }
+    const p = payStore();
+    if ((p.cred || p.pinHash) && Date.now() >= payOpenUntil) { toast('Open Pay and unlock it first, then come straight back here.'); return; }
+    const all = {}; Object.keys(localStorage).filter((k) => k.startsWith('sm.') && !STAYS.test(k)).forEach((k) => { all[k] = localStorage.getItem(k); });
+    try { await navigator.clipboard.writeText(MOVE + JSON.stringify(all)); toast('Copied. Open the new icon and paste it there. It holds your key, so don\'t send it to anyone.'); } catch (e) { toast('Your phone didn\'t allow the copy. Try again.'); }
+  }
+  function moveIn(text) {
+    let all = null; try { all = JSON.parse(String(text).trim().slice(MOVE.length)); } catch (e) { all = null; }
+    if (!String(text).trim().startsWith(MOVE) || !all || typeof all['sm.cfg'] !== 'string') { toast('That isn\'t your setup. Copy it from Settings in the old app first.'); return; }
+    Object.keys(all).filter((k) => k.startsWith('sm.') && !STAYS.test(k)).forEach((k) => localStorage.setItem(k, String(all[k])));
+    try { navigator.clipboard.writeText('').catch(() => {}); } catch (e) { /* not allowed */ }
+    render(); sync(false);
+  }
+  async function movePaste() {
+    let text; try { text = await navigator.clipboard.readText(); } catch (e) { toast('Tap Paste when your iPhone asks, or paste it into the first box and tap Connect.'); return; }
+    moveIn(text);
   }
   function setup_() {
     return `<section class="card setup"><p class="eyebrow">Marshway</p><h1>Site Manager</h1><p class="sub">Open the setup link Claude gave you on this phone, or paste the two details below.</p>
       <label>Database address <input id="suUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
       <label>Key <input id="suKey" autocomplete="off"></label>
-      <button class="big in" data-act="setup">Connect</button></section>`;
+      <button class="big in" data-act="setup">Connect</button>
+      <button class="ghost wide" data-act="movepaste">Paste my setup from the old icon</button></section>`;
   }
 
   /* ---------- render ---------- */
@@ -1233,7 +1284,7 @@
     const first = !V().fetchedAt && !V().pending;
     $('#main').innerHTML = `${state.tab === 'today' && !first ? '' : '<div class="band"></div>'}${first ? '<p class="card muted center">Loading your Database</p>' : SCREENS[state.tab]()}`;
     document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab)); placeInd();
-    const pick = $('#logPick'); if (pick) pick.onchange = () => { state.logDay = pick.value || today(); render(); };
+    const pick = $('#logPick'); if (pick) pick.onchange = () => pickDay(pick.value || today());
     updatePhotoCount();
   }
   function placeInd() {
@@ -1281,13 +1332,15 @@
 
   /* ---------- actions ---------- */
   const A = {
-    tab: (d) => { if (d.seg) state.rfiSeg = d.seg; closeSheet(true); go(d.tab); },
+    tab: (d) => { if (d.tab === 'log' && state.tab !== 'log') state.logDay = null; if (d.seg) state.rfiSeg = d.seg; closeSheet(true); go(d.tab); },
     add: () => { openSheet(addSheet()); document.body.classList.add('adding'); },
     sync: () => sync(false),
     settings: () => openSheet(settingsSheet()),
     clearbad: () => { S.clearFailed(); openSheet(settingsSheet()); },
     reset: () => { if (confirm('Disconnect this phone? Unsent changes stay on the phone.')) { S.clearCfg(); closeSheet(); render(); } },
-    setup: () => { const u = $('#suUrl').value; const k = $('#suKey').value; if (!/^https:\/\//.test(u) || !k) { toast('Both details are needed.'); return; } S.setCfg(u, k); render(); sync(false); },
+    movecopy: () => moveCopy(),
+    movepaste: () => movePaste(),
+    setup: () => { const u = $('#suUrl').value; if (u.trim().startsWith(MOVE)) { moveIn(u); return; } const k = $('#suKey').value; if (!/^https:\/\//.test(u) || !k) { toast('Both details are needed.'); return; } S.setCfg(u, k); render(); sync(false); },
     pickjob: (d) => { state.pickJob = d.job; render(); },
     clockin: () => clock('Arrived site'),
     clockout: () => clock('Left site'),
@@ -1295,7 +1348,7 @@
     setfinish: (d) => openSheet(finSheet(d.date)),
     savefinish: (d) => { const v = $('#sheet [name=fintime]').value; if (!v) return; closeSheet(); finish(d.date, v); },
     unfinish: (d) => { if (!d.id) { toast('Still sending the finish time. Try again in a moment.'); return; } S.update('TimeLog', d.id, { removed: 'Yes' }, 'Finish undone'); closeSheet(); toast('Finish time removed. Your hours carry on.'); save(); },
-    logday: (d) => { state.logDay = d.date; render(); },
+    logday: (d) => pickDay(d.date),
     editev: (d) => openSheet(evSheet(d.id)),
     addev: () => openSheet(evSheet(null)),
     saveev: (d) => {
@@ -1399,6 +1452,7 @@
       if (!date) { const v = prompt('Which day? (dd/mm/yyyy)', L.uk(today())); const m = v && v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return; date = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
       startDiary(date);
     },
+    dskip: () => { try { localStorage.setItem(skipKey, today()); } catch (e) { /* full */ } render(); toast('No diary today. You can still add one from the plus.'); },
     dnext: () => goStep(dstep + 1),
     dprev: () => goStep(dstep - 1),
     dgo: (d) => goStep(Number(d.i)),
@@ -1472,7 +1526,7 @@
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold],.clk')) e.preventDefault(); });
   document.addEventListener('touchstart', () => {}, { passive: true }); // without this the iPhone doesn't show buttons being pressed
 
-  // Swipe sideways between the screens on the bottom bar
+  // Swipe sideways between the screens on the bottom bar, or between days on Hours
   let sw = null; let swiped = false;
   $('#main').addEventListener('touchstart', (e) => {
     const t = e.touches[0]; sw = null;
@@ -1482,8 +1536,9 @@
   $('#main').addEventListener('touchend', (e) => {
     if (!sw) return; const t = e.changedTouches[0]; const x = t.clientX - sw.x; const y = t.clientY - sw.y; const quick = Date.now() - sw.at < 700; sw = null;
     if (!quick || Math.abs(x) < 70 || Math.abs(x) < Math.abs(y) * 2) return;
-    const i = ORDER.indexOf(state.tab) + (x < 0 ? 1 : -1); if (state.tab === 'log' ? x < 0 : i < 0 || i > 3) return;
-    swiped = true; setTimeout(() => { swiped = false; }, 350); go(state.tab === 'log' ? 'today' : ORDER[i]);
+    const by = x < 0 ? 1 : -1; const i = ORDER.indexOf(state.tab) + by; if (state.tab !== 'log' && (i < 0 || i > 3)) return;
+    swiped = true; setTimeout(() => { swiped = false; }, 350);
+    if (state.tab === 'log') pickDay(shift(state.logDay || today(), by)); else go(ORDER[i]); // on Hours a swipe turns the days
   }, { passive: true });
 
   document.addEventListener('click', (e) => {

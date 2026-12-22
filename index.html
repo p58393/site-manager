@@ -95,7 +95,7 @@ button.clk:active .face{transform:scale(.955);box-shadow:0 2px 8px #0b152666}but
 .big,.ghost,.chipbtn,.drop,.cta,.micbtn,.iconbtn,a.file,.plus{transition:transform .22s var(--ease),box-shadow .22s}
 :is(.big,.ghost,.chipbtn,.drop,.cta,.micbtn,.iconbtn,a.file):not(:disabled):active{transform:translateY(-4px);box-shadow:0 18px 26px -10px color-mix(in srgb,var(--navy) 55%,#0007)}
 .hit{animation:hlift .3s}@keyframes hlift{45%{transform:translateY(-5px)}}
-.link,.seg button,.pick,.day,.d{transition:transform .2s var(--ease)}:is(.link,.seg button,.day,nav button:not(.plus)):active{transform:scale(.95)}
+.link,.seg button,.pick,.d{transition:transform .2s var(--ease)}:is(.link,.seg button,nav button:not(.plus)):active{transform:scale(.95)}
 .busy>.ic.spin{animation:sp .7s linear infinite}.ic.pop{animation:pop .35s cubic-bezier(.2,.8,.3,1.5)}
 /* press and hold to delete */
 [data-hold]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
@@ -154,12 +154,17 @@ button.clk:active .face{transform:scale(.955);box-shadow:0 2px 8px #0b152666}but
 
 /* hours */
 .big-num{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
-.days{display:flex;flex-direction:column}
-.day{display:grid;grid-template-columns:62px 1fr auto;align-items:center;gap:10px;padding:10px 8px;margin:0 -8px;border-radius:14px;font-variant-numeric:tabular-nums}
-.day.sel{background:var(--pick)}
-.day .dn{font-weight:650}.day .dn small{display:block;font-weight:400;color:var(--mute);font-size:12px}
-.day .span{color:var(--mute);font-size:14px}.day .hrs{font-weight:700}
-.day.miss .span{color:var(--stop)}
+.cal .head{margin-bottom:14px}.cal .iconbtn{width:44px;height:44px}.flip{transform:scaleX(-1)}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:0 -8px;font-variant-numeric:tabular-nums}
+.wd{display:grid;justify-items:center;gap:2px;padding:9px 0 8px;border-radius:18px;text-align:center;transition:transform .2s var(--ease),background .2s}
+.wd small{font-size:12px;color:var(--mute)}.wd b{font-size:19px;font-weight:650;color:var(--title)}.wd .hrs{font-size:12px;font-weight:600;color:var(--mute)}
+.wd i{height:15px;margin-top:2px;color:var(--go)}.wd i .ic{width:15px;height:15px;stroke-width:2.1;display:block}
+.wd.now{background:var(--pick)}.wd.miss .hrs{color:var(--stop)}
+.wd.sel{background:var(--accent);box-shadow:var(--lift)}.wd.sel :is(small,b,.hrs,i){color:var(--accent-ink)}
+.wd:active{transform:translateY(-4px)}
+.dayview .head h2{flex:1}.jump{margin:0;width:44px;height:44px;flex:none}.jump input{position:absolute;inset:0;width:100%!important;height:100%;opacity:0;padding:0!important}.jump input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
+.dayview.fwd{animation:dfwd .32s cubic-bezier(.22,.75,.2,1)}.dayview.back{animation:dback .32s cubic-bezier(.22,.75,.2,1)}
+@keyframes dfwd{from{transform:translateX(56px);opacity:0}}@keyframes dback{from{transform:translateX(-56px);opacity:0}}
 .head input[type=date]{width:auto;margin:0;padding:6px 8px;font-size:14px}
 
 /* bottom bar */
@@ -205,7 +210,7 @@ a.file b{font-weight:650;margin-right:6px}
 .wiz .dots .d.done{background:color-mix(in srgb,var(--go) 55%,var(--line))}.wiz .dots .d.on{background:var(--accent)}
 .ask{font-size:17px;font-weight:600;margin:0 0 6px}
 .hints{margin:0 0 8px;padding-left:18px;color:var(--mute);font-size:13.5px;line-height:1.55}
-.wiznav{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:18px}.wiznav .big{margin:0}.wiznav .ghost:disabled{opacity:.4}
+.wiznav{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:18px}.wiznav :is(.big,.ghost){margin:0;min-height:54px}#diaryAsk .wiznav{margin-top:12px}.wiznav .ghost:disabled{opacity:.4}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .chipbtn{padding:9px 14px;border-radius:20px;background:var(--soft);font-size:14px;font-weight:600;color:var(--ink);border:1px solid transparent}
 .chipbtn.on{background:var(--accent);color:var(--accent-ink);box-shadow:0 5px 12px -4px #0006}
