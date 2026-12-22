@@ -20,7 +20,7 @@
   --accent:#263a60;--accent-ink:#fff;--go:#263a60;--go-soft:#e6eaf1;--stop:#c0301f;--stop-soft:#fae8e5;--amber:#263a60;--amber-soft:#e6eaf1;--pick:#e6eaf1;
   --r:24px;--safe-b:env(safe-area-inset-bottom);--safe-t:env(safe-area-inset-top);--ease:cubic-bezier(.2,.8,.2,1);
   --shade:0 1px 1px #10182808,0 6px 14px -4px #10182810,0 22px 40px -18px #1018282e;
-  --lift:0 9px 18px -7px color-mix(in srgb,var(--accent) 60%,#0006);
+  --lift:0 9px 18px -7px #0006;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#0c0e12;--card:#181b21;--ink:#f2f4f7;--title:#f2f4f7;--mute:#a8adb5;--faint:#8b919b;--line:#272c35;--soft:#252a33;
@@ -42,9 +42,9 @@ header h1{font-size:26px;font-weight:700;margin:0;letter-spacing:-.6px;line-heig
 #sub.wait{color:#fff;font-weight:650}
 #bar{display:flex;gap:8px;align-items:center}
 #bar .iconbtn{width:44px;height:44px;background:#ffffff17;border-color:#ffffff29;color:#fff}
-#bar .iconbtn .ic{width:21px;height:21px}#bar .iconbtn.on{background:#fff;color:var(--navy)}
-.sync{position:relative}.sync i{position:absolute;right:1px;top:1px;width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid var(--navy);display:none}
-.sync.wait i,.sync.off i{display:block}
+#bar .iconbtn .ic{width:21px;height:21px}#bar .sync .ic{width:25px;height:25px}#bar .iconbtn.on{background:#fff;color:var(--navy)}
+.sync i{position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:#ff6a57;transition:background .3s}
+.sync.fresh i{background:#5fbf8f}
 .sync.turn .ic{animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 @keyframes p{50%{opacity:.25}}
@@ -93,7 +93,7 @@ button.clk:active .face{transform:scale(.955);box-shadow:0 2px 8px #0b152666}but
 .ghost.wide{width:100%;margin-top:12px}.ghost.danger{color:var(--stop)}
 .ghost .ic,.big .ic{width:19px;height:19px}
 .big,.ghost,.chipbtn,.drop,.cta,.micbtn,.iconbtn,a.file,.plus{transition:transform .22s var(--ease),box-shadow .22s}
-:is(.big,.ghost,.chipbtn,.drop,.cta,.micbtn,.iconbtn,a.file):not(:disabled):active{transform:translateY(-4px);box-shadow:0 18px 26px -10px color-mix(in srgb,var(--navy) 55%,#0007)}
+:is(.big,.ghost,.chipbtn,.drop,.cta,.micbtn,.iconbtn,a.file):not(:disabled):active{transform:translateY(-4px);box-shadow:0 18px 26px -10px #0008}
 .hit{animation:hlift .3s}@keyframes hlift{45%{transform:translateY(-5px)}}
 .link,.seg button,.pick,.d{transition:transform .2s var(--ease)}:is(.link,.seg button,nav button:not(.plus)):active{transform:scale(.95)}
 .busy>.ic.spin{animation:sp .7s linear infinite}.ic.pop{animation:pop .35s cubic-bezier(.2,.8,.3,1.5)}
@@ -168,12 +168,15 @@ button.clk:active .face{transform:scale(.955);box-shadow:0 2px 8px #0b152666}but
 .head input[type=date]{width:auto;margin:0;padding:6px 8px;font-size:14px}
 
 /* bottom bar */
-nav{position:fixed;bottom:calc(12px + var(--safe-b)*.6);left:14px;right:14px;max-width:592px;margin:0 auto;z-index:5;display:grid;grid-template-columns:1fr 1fr 72px 1fr 1fr;padding:7px;border-radius:30px;background:color-mix(in srgb,var(--card) 93%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:0 0 0 1px var(--line),0 18px 36px -10px #1b294559}
+/* On an iPhone Home Screen app, iOS measures a page that fits the screen as shorter by the status bar, which lifts anything fixed to the bottom.
+   Keeping every screen a touch taller than the phone gives them all the same measurement, so the bar stays put. */
+body{min-height:calc(100vh + var(--safe-t) + 1px)}
+nav{position:fixed;bottom:calc(12px + var(--safe-b)*.6);left:14px;right:14px;max-width:592px;margin:0 auto;z-index:5;display:grid;grid-template-columns:1fr 1fr 72px 1fr 1fr;padding:7px;border-radius:30px;background:color-mix(in srgb,var(--card) 93%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:0 0 0 1px var(--line),0 18px 36px -10px #0005}
 nav[hidden]{display:none}
 nav button{height:54px;border-radius:22px;display:grid;place-content:center;justify-items:center;gap:2px;font-size:13px;font-weight:600;color:var(--mute);position:relative;z-index:1;text-align:center;transition:transform .2s var(--ease),color .2s}
 nav button.on{color:var(--title)}
 nav .ind{position:absolute;top:7px;left:7px;height:54px;border-radius:22px;background:var(--pick);transition:left .38s var(--ease),opacity .2s}
-nav .plus{width:64px;height:64px;border-radius:50%;background:var(--accent);color:var(--accent-ink);justify-self:center;margin-top:-26px;box-shadow:0 0 0 5px var(--card),0 14px 24px -4px color-mix(in srgb,#263a60 75%,transparent)}
+nav .plus{width:64px;height:64px;border-radius:50%;background:var(--accent);color:var(--accent-ink);justify-self:center;margin-top:-26px;box-shadow:0 0 0 5px var(--card)}
 nav .plus:active{transform:translateY(-5px)}nav .plus .ic{width:28px;height:28px;transition:transform .3s var(--ease)}.adding nav .plus .ic{transform:rotate(45deg)}
 
 /* bottom sheet */
