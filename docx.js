@@ -165,8 +165,9 @@
     return p ? p.cloneNode(true) : doc.createElementNS(W, 'w:rPr');
   }
   // a row of tick boxes: [['Standard (5 working days)', true], ['Urgent (ASAP)', false]]
-  function setOpts(doc, tc, opts) {
+  function setOpts(doc, tc, opts, font) {
     const base = baseRPr(doc, tc);
+    if (font) { ['rFonts', 'b', 'bCs', 'color'].forEach((k) => kids(base, k).forEach((x) => base.removeChild(x))); const f = doc.createElementNS(W, 'w:rFonts'); ['ascii', 'hAnsi', 'eastAsia', 'cs'].forEach((a) => f.setAttributeNS(W, `w:${a}`, font)); base.insertBefore(f, base.firstChild); }
     const ps = kids(tc, 'p'); const p = ps[0]; ps.slice(1).forEach((x) => tc.removeChild(x));
     const pPr = kids(p, 'pPr')[0]; Array.from(p.childNodes).forEach((n) => { if (n !== pPr) p.removeChild(n); });
     const run = (text, sym) => {
@@ -213,6 +214,87 @@
     p.appendChild(r);
   }
 
-  const api = { unzip, zip, fillDiary, fillRfi, crc32 };
+  /* ---------- RFI responses and continuation sheets ----------
+     Both are read by their row labels, not by position, so a response page, a continuation sheet and an RFI with
+     sheets added on the end all work. The last response in the document is the one that counts. */
+  function textOf(el) {
+    return (el.localName === 'p' ? [el] : Array.from(el.getElementsByTagNameNS(W, 'p'))).map((p) => Array.from(p.getElementsByTagNameNS(W, '*'))
+      .map((n) => (n.localName === 't' ? n.textContent : n.localName === 'br' ? '\n' : n.localName === 'tab' && n.parentNode.localName === 'r' ? ' ' : '')).join('')).join('\n').trim();
+  }
+  const rowsOf = (t) => kids(t, 'tr').map((r) => kids(r, 'tc').map(textOf));
+  const isoOf = (s) => { const m = String(s || '').match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})\b/); return m ? `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+  const ticked = (s, label) => new RegExp(`(?:☒|☑|✓|✔|\\bX)\\s*${label}`, 'i').test(s || '');
+  const pick = (s, labels) => labels.find((l) => ticked(s, l)) || '';
+  const readDoc = async (bytes) => {
+    const f = (await unzip(bytes)).find((x) => x.name === 'word/document.xml'); if (!f) throw new Error('not a Word file');
+    return new DOMParser().parseFromString(dec.decode(f.data).replace(/^\uFEFF/, ''), 'application/xml');
+  };
+  async function readResponse(bytes) {
+    const doc = await readDoc(bytes);
+    const out = { rfi_id: '', rev: '', response: '', history: [], query: null };
+    let box = ''; let last = null; let q = null;
+    Array.from(doc.getElementsByTagNameNS(W, 'body')[0].childNodes).forEach((el) => {
+      if (el.nodeType !== 1) return;
+      if (el.localName === 'p') {
+        const m = textOf(el).match(/^(CH-RFI[-_ ]\d{3})\s+Rev\s+([A-Z])\b/);
+        if (m) { out.rfi_id = out.rfi_id || m[1].replace(/[_ ]/g, '-'); out.rev = m[2]; last = null; q = null; }
+        return;
+      }
+      if (el.localName !== 'tbl') return;
+      const rows = rowsOf(el); const first = (rows[0] && rows[0][0]) || '';
+      const get = (label) => { const r = rows.find((x) => x.length > 1 && x[0].toLowerCase().startsWith(label)); return r ? r[1] : ''; };
+      if (get('rfi number') && !out.rfi_id) out.rfi_id = get('rfi number').replace(/[_ ]/g, '-');
+      if (/^rev$/i.test(first)) out.history = rows.slice(1).filter((r) => r[1]).map((r) => ({ rev: /^[A-Z]$/.test(r[0]) ? r[0] : '', date: isoOf(r[1]), action: r[2] || '', by: r[3] || '' }));
+      else if (/^response\b/i.test(first) && rows[1] && rows[1].length === 1) box = rows[1][0];
+      else if (get('ah target response date')) q = { raised: isoOf(get('date raised')), due: isoOf(get('ah target response date')), attachments: get('attachments'), cost_effect: pick(get('possible cost'), ['None', 'Possible', 'Yes']), programme_effect: pick(get('possible programme'), ['None', 'Possible', 'Yes']) };
+      else if (/^follow-up query/i.test(first) && q && rows[1]) q.query = rows[1][0];
+      else if (/^reason and effect/i.test(first) && q && rows[1]) q.reason = rows[1][0];
+      else if (get('status') !== '' && rows.some((r) => /^responded by/i.test(r[0]))) {
+        const ins = get('instruction to follow'); const ref = ins.match(/instruction ref\s*:?\s*(\S.*)$/i);
+        last = { response: box, input_from: pick(get('input from'), ['Architect', 'Employer', 'Not needed']), instruction: pick(ins, ['Yes', 'No']), instruction_ref: ref ? ref[1].trim() : '',
+          status: ticked(get('status'), 'Closed') ? 'Closed' : ticked(get('status'), 'Further info') ? 'Further info to follow' : '', responded_by: get('responded by'), date: isoOf(get('date')), documents: get('supporting documents') };
+      }
+    });
+    out.query = q;
+    if (last) Object.assign(out, last);
+    out.rfi_id = (out.rfi_id.match(/CH-RFI-\d{3}/) || [''])[0];
+    return out;
+  }
+  async function fillFollowUp(templateBytes, d) {
+    const files = await unzip(templateBytes);
+    const f = files.find((x) => x.name === 'word/document.xml');
+    const doc = new DOMParser().parseFromString(dec.decode(f.data).replace(/^\uFEFF/, ''), 'application/xml');
+    const body = doc.getElementsByTagNameNS(W, 'body')[0]; const tables = kids(body, 'tbl');
+    const head = (t) => { const r = kids(t, 'tr')[0]; return r ? textOf(kids(r, 'tc')[0]) : ''; };
+    const setPara = (starts, text, runIndex) => {
+      const p = kids(body, 'p').find((x) => textOf(x).startsWith(starts)); if (!p) throw new Error('This is not the RFI continuation sheet.');
+      const ts = Array.from(p.getElementsByTagNameNS(W, 't')); const from = runIndex || 0;
+      ts.slice(from).forEach((t, i) => { t.textContent = i ? '' : text; t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); });
+    };
+    const box = (starts, text) => { const t = tables.find((x) => head(x).toLowerCase().startsWith(starts)); if (!t) throw new Error('This is not the RFI continuation sheet.'); setCellKeep(doc, kids(kids(t, 'tr')[1], 'tc')[0], text); };
+    setPara('CH-RFI-', `${d.rfi_id}  Rev ${d.rev}  ·  ${d.subject}`);
+    setPara('This sheet is added', 'This sheet is added to the end of the RFI. The earlier pages are unchanged. It records the Contract Administrator\'s response, the contractor\'s follow-up query and the response to it.');
+    setPara('CONTRACT ADMINISTRATOR RESPONSE', `   ${d.last_uk || 'Undated'}`, 1);
+    setPara('FOLLOW-UP QUERY', `   Rev ${d.rev}  ·  ${d.raised_uk}`, 1);
+    setPara('RESPONSE TO FOLLOW-UP', `   Rev ${d.rev}`, 1);
+    const hist = tables.find((t) => /^rev$/i.test(head(t))); let rows = kids(hist, 'tr');
+    while (rows.length - 1 < d.history.length) { hist.appendChild(rows[rows.length - 1].cloneNode(true)); rows = kids(hist, 'tr'); }
+    rows.slice(1 + d.history.length).forEach((r) => hist.removeChild(r));
+    d.history.forEach((h, i) => { const c = kids(rows[i + 1], 'tc'); [h.rev || '–', h.date_uk, h.action, h.by].forEach((v, j) => setCellKeep(doc, c[j], v)); });
+    box('response', d.last_response); // the first response box is their last answer; the second is left blank for the next one
+    box('follow-up query', d.query); box('reason and effect', d.reason);
+    const meta = tables.find((t) => head(t).toLowerCase().startsWith('raised by'));
+    const cell = (label) => { const r = kids(meta, 'tr').find((x) => textOf(kids(x, 'tc')[0]).toLowerCase().startsWith(label)); return kids(r, 'tc')[1]; };
+    setCellKeep(doc, cell('raised by'), `Marshway Contracts Ltd     Name: ${d.raised_by}`); setCellKeep(doc, cell('date raised'), d.raised_uk);
+    setCellKeep(doc, cell('ah target'), `${d.due_uk}\nDate needed by Marshway.`); setCellKeep(doc, cell('attachments'), d.attachments || 'None');
+    setOpts(doc, cell('possible cost'), [['None', d.cost_effect === 'None'], ['Possible', d.cost_effect === 'Possible'], [`Yes: £${d.cost_effect === 'Yes' && d.cost ? d.cost : ''}`, d.cost_effect === 'Yes']], 'Arial');
+    setOpts(doc, cell('possible programme'), [['None', d.programme_effect === 'None'], ['Possible', d.programme_effect === 'Possible'], [`Yes: ${d.programme_effect === 'Yes' && d.days ? d.days : '     '} working days`, d.programme_effect === 'Yes']], 'Arial');
+    let xml = new XMLSerializer().serializeToString(doc);
+    if (!/^<\?xml/.test(xml)) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
+    f.data = enc.encode(xml);
+    return zip(files);
+  }
+
+  const api = { unzip, zip, fillDiary, fillRfi, readResponse, fillFollowUp, crc32 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DOCX = api;
 })(typeof window !== 'undefined' ? window : globalThis);

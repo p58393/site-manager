@@ -28,6 +28,13 @@
     if (/closed/i.test(t)) return 'Closed';
     return 'Open';
   }
+  // follow-ups, worked out from the RFI's history, so the notes column shows where each one has got to
+  const uk = (d) => (iso(d) ? iso(d).split('-').reverse().join('/') : 'undated');
+  function trail(r) {
+    let h; try { h = JSON.parse(r.history || '[]'); } catch (e) { h = []; }
+    if (!Array.isArray(h) || !h.some((e) => e.rev)) return '';
+    return h.slice(1).map((e) => `${e.rev ? `Rev ${e.rev} ` : ''}${/response/i.test(e.action) ? 'response' : 'query'} ${uk(e.date)}`).join('; ');
+  }
   const isDraft = (r) => /draft/i.test(String(r.status || '')) || r.removed === 'Yes';
 
   function rowValues(r) {
@@ -41,10 +48,10 @@
       J: /^RFI \d+$/i.test(ref) ? '' : ref,
       K: iso(r.needed_date || r.needed_on_site) ? { date: iso(r.needed_date || r.needed_on_site) } : '',
       L: r.cost_effect || '', M: num(r.est_cost_gbp), N: r.programme_effect || '', O: num(r.est_delay_days),
-      P: st === 'With Architect' ? 'Architect' : st === 'With Employer' ? 'Employer' : '',
+      P: r.input_from ? r.input_from : st === 'With Architect' ? 'Architect' : st === 'With Employer' ? 'Employer' : '',
       Q: iso(r.responded_date) ? { date: iso(r.responded_date) } : '',
-      R: r.response_summary || '', S: r.instruction ? 'Yes' : '', T: r.instruction_ref || '', U: r.responded_by || '',
-      V: r.notes || '',
+      R: r.response_summary || '', S: /^(yes|no)$/i.test(r.instruction || '') ? r.instruction : '', T: r.instruction_ref || '', U: r.responded_by || '',
+      V: [r.notes, trail(r)].filter(Boolean).join(' | '),
     };
   }
 

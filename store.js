@@ -52,7 +52,7 @@
     // any other Database call (e.g. saving a file to Drive), sent in order with everything else
     // Big bodies (Word copies with photos, photo files) wait in IndexedDB, not localStorage, which only holds about 5 MB.
     async queueCall(body, reason) {
-      const qid = this.tempId(); const big = JSON.stringify(body).length > 200000 && root.PH;
+      const qid = this.tempId(); const big = JSON.stringify(body).length > 20000 && root.PH;
       if (big) await root.PH.putBlob(qid, body);
       const box = this.outbox(); box.push(big ? { qid, action: 'call', table: body.action, bodyRef: qid, reason: reason || '' } : { qid, action: 'call', table: body.action, body, reason: reason || '' }); put(K.outbox, box);
     },

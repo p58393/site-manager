@@ -132,7 +132,39 @@
 
   // RFIs: out = no responded date and not Closed/Withdrawn/Draft.
   const rfiIsDraft = (r) => r.status === 'Draft';
-  const rfiIsOut = (r) => !rfiIsDraft(r) && !r.responded_date && !['Closed', 'Withdrawn', 'Responded'].includes(r.status);
+  const rfiIsOut = (r) => !rfiIsDraft(r) && !r.responded_date && !['Closed', 'Withdrawn', 'Responded', 'Further info to follow'].includes(r.status);
+  const rfiMoreInfo = (r) => r.status === 'Further info to follow'; // they've replied, but it isn't finished
+  const parseJson = (v, d) => { try { return JSON.parse(v) || d; } catch (e) { return d; } };
+  const nextRev = (rev) => (/^[A-Y]$/.test(rev || '') ? String.fromCharCode(rev.charCodeAt(0) + 1) : 'A');
+  // The paper trail behind an RFI: raised, answered, Rev A sent, Rev A answered ...
+  function rfiHistory(r) {
+    const h = parseJson(r.history, null); if (Array.isArray(h) && h.length) return h;
+    const out = [{ rev: '', date: d10(r.raised_date), action: 'RFI raised', by: `${r.raised_by ? `${r.raised_by}, ` : ''}Marshway Contracts` }];
+    if (r.response_text || r.response_summary || r.responded_date) out.push({ rev: '', date: d10(r.responded_date), action: 'Contract Administrator response', by: r.responded_by || 'Ashington Hill' });
+    return out;
+  }
+  // First sentences of a long answer, for the tracker's summary column. Never cut mid-sentence unless the first one is very long.
+  function summarise(text, max) {
+    const lim = max || 500; const t = String(text || '').replace(/\s+/g, ' ').trim(); if (t.length <= lim) return t;
+    let out = ''; t.split(/(?<=[.?!])\s+(?=[A-Z])/).every((x) => { if (out && out.length + x.length + 1 > lim) return false; out = out ? `${out} ${x}` : x; return true; });
+    return out.length <= lim ? out : `${out.slice(0, lim - 3).replace(/\s+\S*$/, '')}...`;
+  }
+  // What one read response (or our own follow-up sheet) changes on the RFI.
+  function responseChanges(r, p, status, dateIfNone) {
+    const known = rfiHistory(r);
+    const trail = (p.history || []).length ? p.history.slice() : known.slice();
+    const add = (rev, date, action, by) => { if (!trail.some((h) => (h.rev || '') === rev && h.action.toLowerCase().includes('response') === action.toLowerCase().includes('response'))) trail.push({ rev, date, action, by }); };
+    if (p.response) {
+      const date = p.date || dateIfNone || '';
+      add(p.rev || '', date, p.rev ? 'Contract Administrator response to follow-up' : 'Contract Administrator response', p.responded_by || 'Ashington Hill');
+      return { rev: p.rev || '', status, responded_date: date, response_text: p.response, response_summary: summarise(p.response), responded_by: p.responded_by || '',
+        input_from: p.input_from || '', instruction: p.instruction || '', instruction_ref: p.instruction_ref || '', followup: '', history: JSON.stringify(trail) };
+    }
+    const q = p.query; add(p.rev, q.raised, 'Contractor follow-up query', 'Jack Pinder, Marshway Contracts');
+    const c = { rev: p.rev, status: 'Open', responded_date: '', followup: JSON.stringify({ ...q, rev: p.rev, sent: true }), history: JSON.stringify(trail) };
+    if (q.due) c.due_date = q.due; if (q.cost_effect) c.cost_effect = q.cost_effect; if (q.programme_effect) c.programme_effect = q.programme_effect;
+    return c;
+  }
   function rfiOverdue(r, now) { return rfiIsOut(r) && isIso(String(r.due_date)) && d10(r.due_date) < isoDate(now || new Date()); }
   function ncrOverdue(n, now) { return n.status !== 'Closed' && isIso(String(n.target_date)) && d10(n.target_date) < isoDate(now || new Date()); }
 
@@ -379,6 +411,6 @@
       otHours, rate: st.rate, basic, otPay, gross, net, weeks, days, basicPaid: lastDay, otPaid: nmLast };
   }
 
-  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, monthToDate, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
+  const api = { UNPAID_H, MIN_DAY_H, MIN_GAP, pad, isoDate, hhmm, uk, ukShort, d10, t5, mondayOf, addWorkdays, nextId, events, gaps, days, onSite, week, rfiIsDraft, rfiMoreInfo, rfiHistory, nextRev, parseJson, summarise, responseChanges, rfiIsOut, rfiOverdue, ncrOverdue, lists, isIso, parseRfi, finishes, PAY_DEFAULTS, BANK_HOLS, payslip, overtimeWeeks, monthToDate, taxMonth1, niMonth, slMonth, prevMonth, nextMonth };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.L = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -116,6 +116,8 @@
     const attn = [];
     if (drafts.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="draft"><span class="ico amber">${ic('rfi')}</span><span>${drafts.length} RFI draft${drafts.length > 1 ? 's' : ''} to review</span>${ic('chev', 'dim')}</button>`);
     if (od.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="out"><span class="ico red">${ic('rfi')}</span><span>${od.length} RFI${od.length > 1 ? 's' : ''} past due, no answer</span>${ic('chev', 'dim')}</button>`);
+    const more = rfis.filter(L.rfiMoreInfo);
+    if (more.length) attn.push(`<button class="row" data-act="tab" data-tab="rfis" data-seg="more"><span class="ico amber">${ic('rfi')}</span><span>${more.length} RFI${more.length > 1 ? 's' : ''} answered but not finished</span>${ic('chev', 'dim')}</button>`);
     ncrs.slice(0, 2).forEach((n) => attn.push(`<button class="row" data-act="ncr" data-id="${esc(n.ncr_id)}"><span class="ico ${L.ncrOverdue(n) ? 'red' : 'amber'}">${ic('ncr')}</span><span>${esc(n.ncr_id)} to be put right by ${esc(dmy(n.target_date))}</span>${ic('chev', 'dim')}</button>`));
     const jobChips = jobs().map((j) => `<button class="${state.pickJob === j.job_code ? 'on' : ''}" data-act="pickjob" data-job="${esc(j.job_code)}">${esc(j.name || j.job_code)}</button>`).join('');
     return `
@@ -212,7 +214,7 @@
   }
 
   /* ---------- RFIs ---------- */
-  const rfiSegs = { draft: ['Drafts', L.rfiIsDraft], out: ['Out', L.rfiIsOut], recd: ['Answered', (r) => !L.rfiIsDraft(r) && !L.rfiIsOut(r)] };
+  const rfiSegs = { draft: ['Drafts', L.rfiIsDraft], out: ['Out', L.rfiIsOut], more: ['More info', L.rfiMoreInfo], recd: ['Answered', (r) => !L.rfiIsDraft(r) && !L.rfiIsOut(r) && !L.rfiMoreInfo(r)] };
   function rfis_() {
     const all = T('RFIs').sort((a, b) => (a.rfi_id < b.rfi_id ? 1 : -1));
     const rows = all.filter(rfiSegs[state.rfiSeg][1]);
@@ -221,6 +223,7 @@
         <span class="main"><span class="id">${esc(r.rfi_id.replace(/^CH-/, ''))}</span><b>${esc(r.subject || (r.question || '').slice(0, 60))}</b>
         <small>${L.rfiIsOut(r) && r.due_date ? `${L.rfiOverdue(r) ? '<span class="red">Overdue</span> · ' : ''}due ${esc(dmy(r.due_date))}` : r.responded_date ? `answered ${esc(dmy(r.responded_date))}` : `raised ${esc(dmy(r.raised_date))}`}${r._pending ? ' · not sent yet' : ''}</small></span>
         ${chip(r.status, statusKind(r.status))}</button>`).join('') || '<p class="muted small pad">Nothing here.</p>'}</section>
+      <label class="drop" id="respDrop">${ic('file')}<span><b>Add RFI responses</b><small>Pick the Word files Ashington Hill sent back. You can add them all at once.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1"></label>
       <button class="ghost wide" data-act="tracker">${ic('file')}Email me the RFI tracker</button>
       <button class="fab" data-act="newrfi" aria-label="New RFI">${ic('mic')}<span>New RFI</span></button>`;
   }
@@ -228,16 +231,27 @@
     const r = T('RFIs').find((x) => x.rfi_id === id); if (!r) return '<p>Not found.</p>';
     const f = (k, n) => (r[k] ? `<dt>${n}</dt><dd>${esc(L.isIso(String(r[k])) ? dmy(r[k]) : r[k])}</dd>` : '');
     return `<p class="eyebrow">${esc(r.rfi_id)} ${chip(r.status, statusKind(r.status))}</p><h2>${esc(r.subject)}</h2>
+      ${r.status === 'Draft' ? '' : `<button class="ghost wide" data-act="trackline">${ic('hand')}Change the tracker line</button>`}
       <dl>${f('question', 'Question')}${f('reason_and_effect', 'Reason and effect')}${f('proposed_solution', 'Proposed solution')}${f('reference', 'Reference')}${f('raised_date', 'Raised')}${f('due_date', 'Due')}${f('raised_by', 'Raised by')}${f('sent_to', 'Sent to')}${f('cost_effect', 'Cost effect')}${f('programme_effect', 'Programme effect')}</dl>
+      ${r.response_text || r.response_summary ? `<h3>Their response${r.rev ? ` to Rev ${esc(r.rev)}` : ''}</h3><dl><dd>${esc(r.response_text || r.response_summary)}</dd>${f('responded_by', 'Responded by')}</dl>` : ''}
+      ${followUpPart(r)}
       <h3>Files</h3>${fileLinks(r.rfi_id)}
+      ${r.status === 'Draft' ? '' : `<label class="drop" id="respDrop">${ic('file')}<span><b>Add their response</b><small>Word file fills everything in. A PDF or photo is just filed.</small></span><input type="file" accept="${ACCEPT}" multiple data-respfile="1" data-id="${esc(r.rfi_id)}"></label>`}
       <button class="big in" data-act="rshare" data-id="${esc(r.rfi_id)}">Share the Word copy</button>
       ${r.status === 'Draft' ? `<button class="ghost wide" data-act="rstartid" data-id="${esc(r.rfi_id)}">${ic('hand')}Go through the form again</button><button class="ghost wide" data-act="rsent" data-id="${esc(r.rfi_id)}">Mark as sent</button>` : ''}
       <button class="ghost wide danger" data-act="delrfi" data-id="${esc(r.rfi_id)}">Delete this RFI</button><p class="small muted">${r.status === 'Draft' ? `Deleting frees ${esc(r.rfi_id)} for your next RFI. Drafts never reach the tracker.` : `For one made by mistake. It comes off the tracker (a fresh copy is emailed to you) and, if it's your latest, ${esc(r.rfi_id)} is used again for your next RFI.`}</p>
-      <h3>Update</h3>
+      <h3 id="trackLine">Tracker line</h3><p class="small muted">Change anything here and the tracker is made again and emailed to you.</p>
       ${r.status === 'Draft' ? `<p class="small muted">Drafts get written up in the Chase House RFI template before they go. Change the wording here, then set it to Open once it's sent.</p><label>Subject <input name="subject" value="${esc(r.subject)}"></label><label>Question <textarea name="question" rows="5">${esc(r.question)}</textarea></label>` : ''}
       <label>Status <select name="status">${opts(listOf('RFI status', ['Draft', 'Open', 'With Architect', 'With Employer', 'Further info to follow', 'Responded', 'Closed', 'Withdrawn']), r.status)}</select></label>
-      <label>Answered on <input type="date" name="responded_date" value="${esc(L.d10(r.responded_date))}"></label>
-      <label>Notes <textarea name="notes" rows="3">${esc(r.notes)}</textarea></label>
+      <div class="two"><label>Answer needed by <input type="date" name="due_date" value="${esc(L.d10(r.due_date))}"></label><label>Answered on <input type="date" name="responded_date" value="${esc(L.d10(r.responded_date))}"></label></div>
+      <label>Response summary <textarea name="response_summary" rows="3">${esc(r.response_summary)}</textarea></label>
+      <div class="two"><label>Input from <select name="input_from">${opts(['', 'Architect', 'Employer', 'Not needed'], r.input_from || '')}</select></label><label>Responded by <input name="responded_by" value="${esc(r.responded_by)}"></label></div>
+      <div class="two"><label>Instruction to follow <select name="instruction">${opts(['', 'No', 'Yes'], r.instruction || '')}</select></label><label>Instruction ref <input name="instruction_ref" value="${esc(r.instruction_ref)}"></label></div>
+      <div class="two"><label>Priority <select name="priority">${opts(['', 'Standard', 'Urgent'], r.priority || '')}</select></label><label>Category <select name="category">${opts([''].concat(CATS), r.category || '')}</select></label></div>
+      <div class="two"><label>Reference <input name="reference" value="${esc(r.reference)}"></label><label>Needed on site <input type="date" name="needed_date" value="${esc(L.d10(r.needed_date))}"></label></div>
+      <div class="two"><label>Cost effect <select name="cost_effect">${opts([''].concat(EFFECT), r.cost_effect || '')}</select></label><label>Estimated cost (£) <input type="number" name="est_cost_gbp" value="${esc(r.est_cost_gbp)}"></label></div>
+      <div class="two"><label>Programme effect <select name="programme_effect">${opts([''].concat(EFFECT), r.programme_effect || '')}</select></label><label>Delay (working days) <input type="number" name="est_delay_days" value="${esc(r.est_delay_days)}"></label></div>
+      <label>Notes (these show on the tracker) <textarea name="notes" rows="3">${esc(r.notes)}</textarea></label>
       <button class="big in" data-act="saverfi" data-id="${esc(r.rfi_id)}">Save</button>`;
   }
   function newRfiSheet() {
@@ -434,9 +448,9 @@
       if (manual) toast('Couldn\'t make the tracker this time. It will try again next time you have signal.'); return;
     }
     const { blob, count } = made;
-    const open = rfis.filter((r) => r.rfi_id && !/draft/i.test(r.status || '') && !/closed|withdrawn|respon/i.test(r.status || '')).length;
+    const open = rfis.filter((r) => r.rfi_id && L.rfiIsOut(r)).length; const more = rfis.filter((r) => r.rfi_id && L.rfiMoreInfo(r)).length;
     await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: TRACKER_NAME, mime: blob.type, base64: await blobToB64(blob), record_id: 'CH-RFI-TRACKER', file_type: 'Tracker', job_code: 'CH',
-      email: true, subject: `Chase House RFI tracker ${dmy(today())}`, note: `${why ? `${why}. ` : ''}${count} RFIs on the tracker, ${open} still waiting for an answer.` }, 'RFI tracker');
+      email: true, subject: `Chase House RFI tracker ${dmy(today())}`, note: `${why ? `${why}. ` : ''}${count} RFIs on the tracker, ${open} still waiting for an answer, ${more} answered but not finished.` }, 'RFI tracker');
     localStorage.removeItem('sm.tracker.owed');
     if (manual) toast('Tracker made. It goes to Drive and your email when you have signal.');
     save();
@@ -477,6 +491,144 @@
     rrec.onend = () => { rrec = null; if (btn) { btn.innerHTML = ic('mic'); btn.classList.remove('rec'); } };
     rrec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
     rrec.start(); if (btn) { btn.innerHTML = ic('stop'); btn.classList.add('rec'); }
+  }
+
+  /* ---------- RFI responses: read off Ashington Hill's Word files, checked by Jack, then onto the tracker ---------- */
+  const RFI_COLS = ['attachments', 'copied_to', 'rev', 'response_text', 'response_summary', 'responded_by', 'input_from', 'instruction', 'instruction_ref', 'needed_date', 'followup', 'history'];
+  function rfiCols() { // the Database gets the extra columns once, before anything is written to them
+    const row = (S.raw().tables.RFIs || [])[0] || {}; const missing = RFI_COLS.filter((c) => !(c in row));
+    if (missing.length && !S.outbox().some((o) => o.body && o.body.action === 'addColumns' && missing.every((c) => o.body.columns.includes(c)))) S.queueCall({ action: 'addColumns', table: 'RFIs', columns: missing }, 'RFI response fields');
+  }
+  let resp = [];
+  async function readResponses(files, onlyId) {
+    if (!files.length) return;
+    const rows = T('RFIs'); resp = [];
+    for (const f of files) {
+      const o = { file: f, use: true, status: '', note: '', id: onlyId || ((f.name.match(/RFI[-_ ]?(\d{3})/i) || [])[1] ? `CH-RFI-${f.name.match(/RFI[-_ ]?(\d{3})/i)[1]}` : '') };
+      if (/\.docx$/i.test(f.name)) { try { o.p = await DOCX.readResponse(new Uint8Array(await f.arrayBuffer())); } catch (e) { o.p = null; } }
+      const p = o.p;
+      if (p && p.rfi_id) {
+        if (onlyId && p.rfi_id !== onlyId) { o.use = false; o.note = `This file is for ${p.rfi_id}, not ${onlyId}.`; o.kind = 'bad'; } else o.id = p.rfi_id;
+      }
+      const row = rows.find((r) => r.rfi_id === o.id);
+      if (o.kind === 'bad') { /* wrong RFI */ }
+      else if (!row) { o.kind = 'bad'; o.use = false; o.note = 'Can\'t tell which RFI this is for. Open that RFI and add it there.'; }
+      else if (p && p.response) { o.kind = 'answer'; o.status = p.status || 'Further info to follow'; if (!p.status) o.note = 'They didn\'t tick a status, so check it.'; }
+      else if (p && p.rev && p.query && p.query.query) { o.kind = 'query'; o.note = `This is our Rev ${p.rev} query, no answer in it yet. Saving marks it as sent.`; }
+      else { o.kind = 'file'; o.note = `Filed with ${o.id}. Type the answer in on that RFI.`; }
+      if (row && p && o.kind !== 'file' && o.kind !== 'bad' && ((row.rev || '') > (p.rev || '') || ((row.rev || '') === (p.rev || '') && o.kind === 'query' && row.response_text && !L.rfiIsOut(row)))) { o.kind = 'file'; o.note = `Older than what the app has for ${o.id}, so it's only filed.`; }
+      resp.push(o);
+    }
+    // two files for one RFI: the later one counts, the other is only filed
+    const rank = (o) => `${o.p.rev || ''}|${o.p.date || ''}`;
+    resp.filter((o) => o.kind === 'answer' || o.kind === 'query').forEach((o, i, all) => { if (all.some((x, j) => x !== o && x.id === o.id && (rank(x) > rank(o) || (rank(x) === rank(o) && j < i)))) { o.kind = 'file'; o.note = `There's a later file for ${o.id} here, so this one is only filed.`; } });
+    resp.sort((a, b) => (`${a.id}` < `${b.id}` ? -1 : 1));
+    openSheet(respSheet());
+  }
+  const keepResp = () => { resp.forEach((o, i) => { const s = $(`#sheet [data-rstatus="${i}"]`); if (s) o.status = s.value; }); const d = $('#sheet [name=resp_date]'); if (d) resp.date = d.value; };
+  function respSheet() {
+    const n = resp.filter((o) => o.use).length; const undated = resp.filter((o) => o.use && o.kind === 'answer' && !o.p.date);
+    return `<p class="eyebrow">RFI responses</p><h2>Check and save</h2>
+      ${undated.length ? `<p class="warnline">${undated.length} ${undated.length > 1 ? 'aren\'t' : 'isn\'t'} dated. Put in the date you got ${undated.length > 1 ? 'them' : 'it'}, or leave it blank.</p><label>Date received, for the undated ones <input type="date" name="resp_date" value="${esc(resp.date || '')}" max="${esc(today())}"></label>` : ''}
+      <div class="picks">${resp.map((o, i) => `<div class="pick${o.use ? '' : ' off'}"><button class="tick${o.use ? ' on' : ''}" data-act="respuse" data-i="${i}" aria-label="Include"${o.kind === 'bad' ? ' disabled' : ''}></button>
+        <span>${esc(o.id || o.file.name)}${o.p && o.p.rev ? ` Rev ${esc(o.p.rev)}` : ''}<small>${o.kind === 'answer' ? `${o.p.date ? `${esc(dmy(o.p.date))} · ` : 'no date · '}${esc(L.summarise(o.p.response, 130))}` : ''}${o.note ? `${o.kind === 'answer' ? '<br>' : ''}${esc(o.note)}` : ''}</small>
+        ${o.kind === 'answer' ? `<select data-rstatus="${i}" aria-label="Status">${opts(['Further info to follow', 'Closed'], o.status)}</select>` : ''}</span></div>`).join('')}</div>
+      <button class="big in" data-act="respsave"${n ? '' : ' disabled'}>Save ${n} and update the tracker</button>`;
+  }
+  async function saveResponses() {
+    keepResp(); const list = resp.filter((o) => o.use); const date = resp.date || ''; if (!list.length) return;
+    resp = []; closeSheet(); toast('Saving. Keep the app open until it says synced.');
+    if (list.some((o) => o.kind !== 'file')) rfiCols();
+    let k = 0; const used = {};
+    for (const o of list) {
+      const row = T('RFIs').find((r) => r.rfi_id === o.id); if (!row) continue;
+      if (o.kind !== 'file') { S.update('RFIs', o.id, L.responseChanges(row, o.p, o.status, date), o.kind === 'answer' ? 'Response added in the app' : 'Follow-up sent'); k += 1; }
+      const label = o.kind === 'query' ? `RFI Rev ${o.p.rev} sent` : `RFI response${o.p && o.p.rev ? ` Rev ${o.p.rev}` : ''}`;
+      let type = label; const taken = T('Files').filter((f) => String(f.record_id) === o.id).map((f) => f.file_type); let m = 1;
+      while (used[`${o.id}|${type}`] || (o.kind === 'file' && taken.includes(type))) { m += 1; type = `${label} ${m}`; }
+      used[`${o.id}|${type}`] = 1;
+      await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: `${o.id} - ${type.replace(/^RFI /, '').replace(/^r/, 'R')}.${extOf(o.file)}`, mime: o.file.type || 'application/octet-stream', base64: await blobToB64(o.file), record_id: o.id, file_type: type, job_code: 'CH' }, `${o.id} response file`);
+    }
+    state.tab = 'rfis'; if (k) { state.rfiSeg = 'more'; await sendTracker(false, k === 1 ? `${list.find((o) => o.kind !== 'file').id} updated` : `${k} RFIs updated`); }
+    save();
+  }
+
+  /* ---------- RFI follow-up: Ashington Hill's continuation sheet, Rev A, B, C ... ---------- */
+  const FU_TPL_ID = '1tlClGRafFmD8tAUANnPX3GdwIDCFQJvj';
+  let U = null; let brec = null;
+  function listenBox(boxSel, btnSel, put) {
+    if (brec) { brec.stop(); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; const box = $(boxSel); const btn = document.querySelector(btnSel);
+    brec = new SR(); brec.lang = 'en-GB'; brec.continuous = true; brec.interimResults = true; const start = box.value ? `${box.value.trim()} ` : '';
+    brec.onresult = (e) => { let t = ''; for (let i = 0; i < e.results.length; i += 1) t += e.results[i][0].transcript; box.value = start + t; put(box.value); };
+    brec.onend = () => { brec = null; if (btn) { btn.innerHTML = ic('mic'); btn.classList.remove('rec'); } };
+    brec.onerror = () => toast('Couldn\'t listen. Use the keyboard microphone instead.');
+    brec.start(); btn.innerHTML = ic('stop'); btn.classList.add('rec');
+  }
+  function followUpPart(r) {
+    if (r.status === 'Draft') return '';
+    const q = L.parseJson(r.followup, null);
+    if (q && !q.sent) return `<h3>Rev ${esc(q.rev)} follow-up, not sent yet</h3><dl><dd>${esc(q.query)}</dd></dl>
+      <button class="ghost wide" data-act="fshare" data-id="${esc(r.rfi_id)}">${ic('file')}Share the Rev ${esc(q.rev)} sheet</button><button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('hand')}Change it</button><button class="ghost wide" data-act="fsent" data-id="${esc(r.rfi_id)}">${ic('tick')}Mark Rev ${esc(q.rev)} as sent</button>`;
+    return `${q ? `<h3>Rev ${esc(q.rev)} follow-up, sent</h3><dl><dd>${esc(q.query)}</dd></dl>` : ''}<button class="ghost wide" data-act="fstart" data-id="${esc(r.rfi_id)}">${ic('mic')}Reply on a continuation sheet</button>`;
+  }
+  function startFollowUp(id) {
+    const r = T('RFIs').find((x) => x.rfi_id === id); const q = L.parseJson(r.followup, null);
+    U = q && !q.sent ? { ...q, rfi_id: id } : { rfi_id: id, rev: L.nextRev(r.rev), raised: today(), due: L.addWorkdays(today(), r.priority === 'Urgent' ? 2 : 5), query: '', reason: '', attachments: '', cost_effect: '', cost: '', programme_effect: '', days: '', last: r.response_text || r.response_summary || '' };
+    openSheet(followUpSheet());
+  }
+  function followUpSheet() {
+    const mic = (f) => ((window.SpeechRecognition || window.webkitSpeechRecognition) ? `<button class="micbtn" data-act="flisten" data-f="${f}" aria-label="Talk">${ic('mic')}</button>` : '');
+    const talk = (f, ph, rows) => `<div class="voice"><textarea data-uf="${f}" id="fv_${f}" rows="${rows}" placeholder="${esc(ph)}">${esc(U[f])}</textarea>${mic(f)}</div>`;
+    const chips = (f) => `<div class="chips">${EFFECT.map((v) => `<button class="chipbtn${U[f] === v ? ' on' : ''}" data-act="fset" data-f="${f}" data-v="${v}">${v}</button>`).join('')}</div>`;
+    const inp = (f, label, type) => `<label>${label}<input ${type ? `type="${type}"` : ''} data-uf="${f}" value="${esc(U[f])}"></label>`;
+    return `<p class="eyebrow">${esc(U.rfi_id)} · continuation sheet</p><h2>Follow-up query</h2>
+      <label>Their last response <textarea data-uf="last" rows="4" placeholder="Type or paste what they said">${esc(U.last)}</textarea></label>
+      <label>Your reply or question</label>${talk('query', 'Answer what they asked, then say what you need', 7)}
+      <label>Reason and effect on the works</label>${talk('reason', 'What it holds up and when', 4)}
+      <div class="two">${inp('rev', 'Revision')}${inp('due', 'Answer needed by', 'date')}</div>
+      ${inp('attachments', 'Attachments')}
+      <label>Possible cost effect</label>${chips('cost_effect')}${U.cost_effect === 'Yes' ? inp('cost', 'Roughly how much (£)', 'number') : ''}
+      <label>Possible programme effect</label>${chips('programme_effect')}${U.programme_effect === 'Yes' ? inp('days', 'How many working days', 'number') : ''}
+      <button class="big in" data-act="fsave">Save and create the Word copy</button><p class="small muted center">It's emailed to you, not to Ashington Hill. Send it with the original RFI.</p>`;
+  }
+  const fuTplCached = () => { try { return localStorage.getItem('sm.tpl.followup'); } catch (e) { return null; } };
+  async function ensureFuTemplate() {
+    if (fuTplCached() || !navigator.onLine || !S.cfg()) return !!fuTplCached();
+    try { const f = await S.call({ action: 'getFile', id: FU_TPL_ID }); localStorage.setItem('sm.tpl.followup', f.base64); return true; } catch (e) { return false; }
+  }
+  async function makeFollowUp(r, q) {
+    const past = L.rfiHistory(r); const ans = past.filter((h) => /response/i.test(h.action)).pop();
+    const history = past.concat([{ rev: q.rev, date: q.raised, action: 'Contractor follow-up query', by: 'Jack Pinder, Marshway Contracts' }]).map((h) => ({ ...h, date_uk: h.date ? dmy(h.date) : 'Undated' }));
+    history.push({ rev: q.rev, date_uk: '', action: 'Contract Administrator response to follow-up', by: '' });
+    const blob = await DOCX.fillFollowUp(b64ToBytes(fuTplCached()), { ...q, rfi_id: r.rfi_id, subject: r.subject || '', raised_by: 'Jack Pinder', raised_uk: dmy(q.raised), due_uk: dmy(q.due), last_uk: ans && ans.date ? dmy(ans.date) : '', last_response: q.last, history });
+    return { blob, name: `${r.rfi_id} Rev ${q.rev} continuation sheet.docx` };
+  }
+  async function saveFollowUp() {
+    U.rev = String(U.rev || '').trim().toUpperCase();
+    if (!has(U.query)) { toast('Say or type your reply first.'); return; }
+    if (!/^[A-Z]$/.test(U.rev)) { toast('The revision is one letter, e.g. A.'); return; }
+    if (!has(U.due)) { toast('Put in the date you need an answer.'); return; }
+    const missing = [!has(U.last) && 'their last response', !has(U.reason) && 'reason and effect', !U.cost_effect && 'cost effect', !U.programme_effect && 'programme effect'].filter(Boolean);
+    if (missing.length && !confirm(`Not filled in: ${missing.join(', ')}. Save anyway?`)) return;
+    if (!(await ensureFuTemplate())) { toast('Need signal once to fetch the continuation sheet.'); return; }
+    const { rfi_id: id, ...q } = U; q.sent = false; const r = T('RFIs').find((x) => x.rfi_id === id); const d = await makeFollowUp(r, q);
+    rfiCols(); S.update('RFIs', id, { followup: JSON.stringify(q) }, `Rev ${q.rev} follow-up written in the app`);
+    await S.queueCall({ action: 'saveFile', folderId: RFI_FOLDER_ID, name: d.name, mime: d.blob.type, base64: await blobToB64(d.blob), record_id: id, file_type: `RFI Rev ${q.rev} sheet`, job_code: 'CH',
+      email: true, subject: `${id} Rev ${q.rev} ${r.subject || ''}`.trim(), note: `${id} Rev ${q.rev}, answer needed by ${dmy(q.due)}. Send it with the original RFI.` }, `Rev ${q.rev} sheet for ${id}`);
+    U = null; openSheet(rfiSheet(id)); toast(`${id} Rev ${q.rev} saved. The Word copy goes to Drive and your email.`); save();
+  }
+  async function shareFollowUp(id) {
+    const r = T('RFIs').find((x) => x.rfi_id === id); if (!(await ensureFuTemplate())) { toast('Need signal once to fetch the continuation sheet.'); return; }
+    const d = await makeFollowUp(r, L.parseJson(r.followup, {})); const file = new File([d.blob], d.name, { type: d.blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name }); } catch (e) { /* cancelled */ } return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(d.blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  function followUpSent(id) {
+    const r = T('RFIs').find((x) => x.rfi_id === id); const q = L.parseJson(r.followup, null); if (!q) return;
+    const c = L.responseChanges(r, { rev: q.rev, query: { ...q, raised: today() } }, '', ''); c.followup = JSON.stringify({ ...q, sent: true });
+    if (q.cost_effect === 'Yes' && q.cost) c.est_cost_gbp = q.cost; if (q.programme_effect === 'Yes' && q.days) c.est_delay_days = q.days;
+    rfiCols(); S.update('RFIs', id, c, `Rev ${q.rev} sent to Ashington Hill`); closeSheet(); state.rfiSeg = 'out'; toast(`${id} Rev ${q.rev} marked as sent`); save(); trackerSoon(`${id} Rev ${q.rev} sent`);
   }
 
   /* ---------- NCRs ---------- */
@@ -783,7 +935,7 @@
   }
   async function catchUpDocs() { // diaries saved before the template reached this phone
     const need = T('Diary').filter((r) => r.status === 'Needs Word copy' && !r._pending);
-    ensureRfiTemplate();
+    ensureRfiTemplate(); ensureFuTemplate();
     if (localStorage.getItem('sm.tracker.owed')) sendTracker(false, localStorage.getItem('sm.tracker.owed'));
     else ensureTrackerTemplate();
     if (window.PH) PH.prune(30, T('Diary').filter((r) => !r._pending).map((r) => L.d10(r.date))).catch(() => {});
@@ -1018,7 +1170,7 @@
     let n = 0; try { n = await PH.count(el.dataset.date); } catch (e) { return; }
     el.textContent = n ? `${n} photo${n > 1 ? 's' : ''} waiting for today's diary` : 'Snap them as you go. They go in when you do the diary.';
   }
-  function closeSheet() { $('#sheet').classList.remove('open'); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
+  function closeSheet() { $('#sheet').classList.remove('open'); if (brec) brec.stop(); if (rec) rec.stop(); if (drec) drec.stop(); if (rrec) rrec.stop(); }
   const form = () => { const o = {}; document.querySelectorAll('#sheet [name]').forEach((el) => { o[el.name] = el.value.trim(); }); return o; };
   const changed = (row, f) => { const c = {}; Object.keys(f).forEach((k) => { const cur = L.isIso(String(row[k])) ? L.d10(row[k]) : String(row[k] === undefined || row[k] === null ? '' : row[k]); if (cur !== f[k]) c[k] = f[k]; }); return c; };
 
@@ -1102,7 +1254,8 @@
     saverfi: (d) => {
       const r = T('RFIs').find((x) => x.rfi_id === d.id); const c = changed(r, form());
       if (c.status === 'Responded' && !r.responded_date && !c.responded_date) c.responded_date = today();
-      if (Object.keys(c).length) { S.update('RFIs', d.id, c, 'Updated in the app'); trackerSoon(`${d.id} updated`); }
+      if (r.status === 'Draft' && (!c.status || c.status === 'Draft')) { if (Object.keys(c).length) { rfiCols(); S.update('RFIs', d.id, c, 'Draft changed in the app'); } closeSheet(); save(); return; } // drafts aren't on the tracker
+      if (Object.keys(c).length) { rfiCols(); S.update('RFIs', d.id, c, 'Updated in the app'); trackerSoon(`${d.id} updated`); }
       closeSheet(); save();
     },
     ncrseg: (d) => { state.ncrSeg = d.seg; render(); },
@@ -1127,6 +1280,15 @@
     ncrmode: (d) => { const keep = form(); ncrMode = d.m; openSheet(ncrSheet(null, true)); Object.entries(keep).forEach(([k, v]) => { const el = $(`#sheet [name="${k}"]`); if (el && v && !['raised_by', 'issued_to', 'raised_date'].includes(k)) el.value = v; }); },
     ncrfilerem: (d) => { ncrFiles.splice(Number(d.i), 1); addNcrFiles([]); },
     tracker: () => sendTracker(true),
+    trackline: () => $('#trackLine').scrollIntoView({ behavior: 'smooth' }),
+    respuse: (d) => { keepResp(); resp[Number(d.i)].use = !resp[Number(d.i)].use; openSheet(respSheet()); },
+    respsave: () => saveResponses(),
+    fstart: (d) => startFollowUp(d.id),
+    fset: (d) => { U[d.f] = d.v; openSheet(followUpSheet()); },
+    flisten: (d) => listenBox(`#fv_${d.f}`, `[data-act=flisten][data-f="${d.f}"]`, (v) => { U[d.f] = v; }),
+    fsave: () => saveFollowUp(),
+    fshare: (d) => shareFollowUp(d.id),
+    fsent: (d) => followUpSent(d.id),
     diary: (d) => openSheet(diarySheet(d.id)),
     dstart: (d) => {
       let date = d.date;
@@ -1169,14 +1331,16 @@
   $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
   document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[type=file][data-photo-date]')) addPhotos(e.target); });
   $('#sheet').addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.ncrfile) { addNcrFiles(e.target.files); e.target.value = ''; } });
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.respfile) { const files = Array.from(e.target.files); const id = e.target.dataset.id; e.target.value = ''; readResponses(files, id); } });
   // drag an NCR from your email or desktop onto the NCR screen, or onto an open NCR
-  const dropOk = () => state.tab === 'ncrs' || !!$('#sheet.open #ncrDrop');
+  const dropOk = () => state.tab === 'ncrs' || !!$('#respDrop') || !!$('#sheet.open #ncrDrop');
   document.addEventListener('dragover', (e) => { if (dropOk() && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); document.body.classList.add('dragging'); } });
   document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
   document.addEventListener('drop', (e) => {
     document.body.classList.remove('dragging');
     if (!dropOk() || !e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault(); const files = Array.from(e.dataTransfer.files);
+    if (!$('#sheet.open #ncrDrop') && $('#respDrop')) { const one = $('#sheet.open #respDrop [data-id]'); readResponses(files, one ? one.dataset.id : ''); return; }
     if (!$('#sheet.open #ncrDrop')) { ncrMode = 'received'; openSheet(ncrSheet(null)); }
     addNcrFiles(files); toast(`${files.length} file${files.length > 1 ? 's' : ''} attached. Fill in what you can and save.`);
   });
@@ -1185,6 +1349,7 @@
   $('#sheet').addEventListener('input', (e) => {
     const ds = e.target.dataset || {};
     if (ds.f && D) { D[ds.f] = e.target.value; saveDraft(); }
+    if (ds.uf && U) U[ds.uf] = e.target.value;
     if (ds.rf && R) { R[ds.rf] = e.target.value; if (ds.rf === 'due') R.dueTouched = true; saveR(); }
   });
   window.addEventListener('online', () => sync(true));
